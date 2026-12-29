@@ -140,11 +140,13 @@ impl Reader {
         let mut data = Vec::new();
         while data.len() < PIECE {
             match self.read(PIECE - data.len(), data.len() as u64) {
-                Ok(more) if more.is_empty() => {
-                    self.length = Some(data.len() as u64);
-                    break;
+                Ok(more) => {
+                    if more.is_empty() {
+                        self.length = Some(data.len() as u64);
+                        break;
+                    }
+                    data.extend(more);
                 }
-                Ok(more) => data.extend(more),
                 // It is met again, and passed over, as the file is given.
                 Err(_) => return,
             }

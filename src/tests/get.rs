@@ -46,6 +46,16 @@ pub(super) struct Made {
     pub disk: Arc<Mutex<Disk>>,
     /// How far into it anything was read.
     pub read: Arc<AtomicU64>,
+    /// How many times this file was used since it was opened.
+    used: AtomicU64,
+}
+
+impl Made {
+    /// Ends a test in which a file has no end, or comes a byte at a time, long before it would end by itself.
+    fn use_it(&self) {
+        let used = self.used.fetch_add(1, Ordering::SeqCst);
+        assert!(used < 10_000, "a file is read without end");
+    }
 }
 
 pub(super) fn disk(data: Vec<u8>) -> Disk {
@@ -79,6 +89,7 @@ impl Tree for Made {
             Ok(Box::new(Made {
                 disk: self.disk.clone(),
                 read: self.read.clone(),
+                used: AtomicU64::new(0),
             }))
         } else if *address == at("b") {
             Err(NotOpened::Other)
@@ -103,6 +114,7 @@ impl Contents for Made {
     }
 
     fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String> {
+        self.use_it();
         let mut disk = self.disk.lock().unwrap();
         let end = (disk.data.len() as u64).min(at.saturating_add(into.len() as u64));
         if disk.bad.iter().any(|bad| at < bad.end && end > bad.start) {
@@ -127,6 +139,7 @@ impl Contents for Made {
     }
 
     fn still_there(&self) -> bool {
+        self.use_it();
         self.disk.lock().unwrap().there
     }
 }
@@ -149,6 +162,7 @@ pub(super) async fn setting(disk: Disk) -> Setting {
     let made = Made {
         disk: disk.clone(),
         read: read.clone(),
+        used: AtomicU64::new(0),
     };
     let offer = giver.offer(&Folder(Arc::new(made)), "disk");
     Setting {
@@ -251,6 +265,22 @@ async fn what_cant_be_read_is_a_gap_and_the_rest_comes() {
         assert!(came == whole, "{bad:?}");
         assert!(!getting.was_changed());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_can_be_read_before_a_bad_block_comes_from_the_middle_of_a_block_on() {
+    let mut it = disk(bytes(20_000));
+    it.bad = vec![4096..8192];
+    let it = setting(it).await;
+    let whole = it.get(Want::Whole, NO_LIMIT).await.expect("got");
+    let rest = Want::Rest {
+        etag: whole.etag().clone(),
+        from: 100,
+    };
+    let mut getting = it.get(rest, NO_LIMIT).await.expect("got");
+    let (came, gaps, ended) = all(&mut getting).await;
+    assert_eq!((gaps, ended), (vec![4096..8192], Ok(())));
+    assert!(came[..3996] == bytes(20_000)[100..4096]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -441,6 +471,7 @@ async fn a_file_is_read_no_faster_than_it_is_taken_and_ends_with_its_offer_or_th
         &Folder(Arc::new(Made {
             disk: it.disk.clone(),
             read: it.read.clone(),
+            used: AtomicU64::new(0),
         })),
         "again",
     );
