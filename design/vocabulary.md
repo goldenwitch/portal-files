@@ -3,6 +3,7 @@
 
 *Session* is as in [Portal's vocabulary](https://github.com/goldenwitch/portal/blob/main/spec/vocabulary.md).
 
+- **Ask**: one request of a taker's, for as much of an offer as it says. [How a taker asks](asking.md) has all that it can say.
 - **Application**: the program that uses Portal Files. It runs on each computer that makes or uses offers.
 - **Other computer**: in a journey, the one that has the files, or that they are put on, and that the person isn't
   using.
