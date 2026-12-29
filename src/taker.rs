@@ -131,7 +131,10 @@ impl<S: Session> Listing<S> {
     /// Returns once `many` entries wait to be given, or no more come.
     async fn wait_for(&mut self, many: usize) {
         loop {
-            if self.ended.is_some() || self.came.len() >= many {
+            if self.ended.is_some() {
+                return;
+            }
+            if self.came.len() >= many {
                 return;
             }
             match self.take().await {

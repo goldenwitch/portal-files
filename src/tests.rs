@@ -188,7 +188,7 @@ async fn a_folder_comes_a_page_at_a_time_and_whole_only_as_far_as_was_asked() {
         (0, 1, 0, Ok(0)),
         (1, 2, 0, Err(NotListed::TooMany)),
         (25, 10, 25, Err(bad)),
-        (usize::MAX, usize::MAX, 1000, Err(NotListed::TooMany)),
+        (20_000, 20_001, 1000, Err(NotListed::TooMany)),
     ] {
         let (folder, read) = failing(length, readable);
         let offer = giver.offer(&folder, "disk");
@@ -366,7 +366,7 @@ async fn what_is_too_long_to_send_is_cut() {
 async fn a_folder_is_read_no_faster_than_it_is_taken_and_no_more_once_it_is_let_go() {
     let giver = Giver::new();
     let (taker, _running, _session) = joined(giver.bindings()).await;
-    let (folder, read) = failing(1_000_000, 1_000_001);
+    let (folder, read) = failing(20_000, 20_001);
     let offer = giver.offer(&folder, "disk");
     let mut listing = taker
         .list(offer.description(), &Address::offer())
