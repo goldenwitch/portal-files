@@ -15,14 +15,14 @@ use crate::address::Address;
 use crate::tree::{Entries, Found, Is, NotOpened, Tree};
 
 /// How many times an open is tried again that the kernel gave up because something moved meanwhile.
-const TRIES: usize = 16;
+const TRIES: usize = 64;
 
 pub(crate) struct Root(Arc<OwnedFd>);
 
 impl Root {
     pub(crate) fn open(path: &Path) -> std::io::Result<Self> {
-        let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let root = rustix::fs::open(path, flags, Mode::empty())?;
+        let flags = OFlags::PATH.union(OFlags::DIRECTORY);
+        let root = rustix::fs::open(path, flags.union(OFlags::CLOEXEC), Mode::empty())?;
         // A kernel that can't keep to the folder is found here, and not at the first request.
         open_in(&root, b"", OFlags::PATH)?;
         Ok(Self(Arc::new(root)))
@@ -32,16 +32,17 @@ impl Root {
 /// Opens what is at `address`, with `root` as the root of it and of every link on the way.
 fn open_in(root: &OwnedFd, address: &[u8], flags: OFlags) -> Result<OwnedFd, Errno> {
     let path = if address.is_empty() { b"." } else { address };
-    let flags = flags | OFlags::CLOEXEC;
-    let keep = ResolveFlags::IN_ROOT | ResolveFlags::NO_MAGICLINKS;
+    // No program that the application starts is given it.
+    let flags = flags.union(OFlags::CLOEXEC);
+    let keep = ResolveFlags::IN_ROOT.union(ResolveFlags::NO_MAGICLINKS);
     let path = OsStr::from_bytes(path);
-    let mut tried = 0;
-    loop {
+    for _ in 0..TRIES {
         match rustix::fs::openat2(root, path, flags, Mode::empty(), keep) {
-            Err(Errno::AGAIN | Errno::INTR) if tried < TRIES => tried += 1,
+            Err(Errno::AGAIN | Errno::INTR) => {}
             opened => return opened,
         }
     }
+    Err(Errno::AGAIN)
 }
 
 /// Why the system would not do something, without its number for it.
@@ -52,7 +53,6 @@ fn why(error: Errno) -> String {
 
 impl Tree for Root {
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY;
         let not = |error| match error {
             // A link to itself, or through the system's own, leads to nothing.
             Errno::NOENT | Errno::LOOP => NotOpened::Absent,
@@ -63,7 +63,7 @@ impl Tree for Root {
             },
             error => NotOpened::Unreadable(why(error)),
         };
-        let folder = open_in(&self.0, address.as_bytes(), flags).map_err(not)?;
+        let folder = open_in(&self.0, address.as_bytes(), OFlags::DIRECTORY).map_err(not)?;
         let entries = Dir::read_from(&folder).map_err(not)?;
         Ok(Box::new(Listed {
             root: self.0.clone(),
@@ -159,5 +159,25 @@ fn is(stat: &Stat) -> Is {
             }
         }
         _ => Is::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_opened_is_given_to_no_other_program() {
+        let root = Root::open(Path::new("/")).expect("a folder");
+        let opened = open_in(&root.0, b"proc", OFlags::DIRECTORY).expect("a folder");
+        for held in [&*root.0, &opened] {
+            let flags = rustix::io::fcntl_getfd(held).expect("open");
+            assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
+        }
+    }
+
+    #[test]
+    fn a_reason_is_in_words() {
+        assert_eq!(why(Errno::ACCESS), "Permission denied");
     }
 }

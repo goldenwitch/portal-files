@@ -27,7 +27,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 ci/spdx.sh
 ```
 
-CI runs these on Linux and Windows.
+CI runs these on Linux and Windows. For the lines that a pull request changes, it also runs
+[cargo-mutants](https://mutants.rs), which breaks the library in small ways, each of which has to make a test fail.
 
 ## Licensing
 

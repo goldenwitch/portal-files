@@ -206,6 +206,9 @@ async fn a_link_is_followed_as_if_the_folder_were_the_root_of_the_disk() {
             "{name}"
         );
     }
+    // One that is waited for by whoever opens it.
+    let pipe = list(&guest.taker, &offer, &at(&["pipe"])).await;
+    assert_eq!(pipe, Err(NotListed::NotAFolder));
     let through = list(&guest.taker, &offer, &at(&["to-folder"])).await;
     assert_eq!(through, Ok(BTreeMap::new()));
     let below = list(&guest.taker, &offer, &at(&["in"])).await;
@@ -364,6 +367,35 @@ async fn a_file_that_goes_as_its_folder_is_listed_is_left_out() {
     let (came, ended) = rest(&mut listing).await;
     assert_eq!(ended, Ok(()));
     assert!((800..1500).contains(&came), "{came} came");
+}
+
+/// The kernel gives up on a way with `..` in it where anything is moved meanwhile, and says to try again.
+#[tokio::test]
+async fn a_link_that_goes_up_is_followed_while_other_things_are_moved() {
+    let disk = tempfile::tempdir().expect("a folder");
+    let (root, moving) = (disk.path().join("shared"), disk.path().join("moving"));
+    fs::create_dir_all(root.join("a")).expect("made");
+    fs::create_dir_all(&moving).expect("made");
+    symlink("a/../a/../a/../a/../a", root.join("up")).expect("linked");
+    let done = Arc::new(AtomicBool::new(false));
+    let changing = std::thread::spawn({
+        let done = done.clone();
+        move || {
+            while !done.load(Ordering::SeqCst) {
+                fs::rename(&moving, moving.with_extension("x")).expect("moved");
+                fs::rename(moving.with_extension("x"), &moving).expect("moved");
+            }
+        }
+    });
+    let (owner, guest) = session().await;
+    let offer = shared(&owner, &guest, &root).await;
+    let mut failed = Vec::new();
+    for _ in 0..3000 {
+        failed.extend(list(&guest.taker, &offer, &at(&["up"])).await.err());
+    }
+    done.store(true, Ordering::SeqCst);
+    changing.join().expect("moved");
+    assert_eq!(failed, []);
 }
 
 #[test]

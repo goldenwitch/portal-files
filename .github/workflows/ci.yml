@@ -56,3 +56,41 @@ jobs:
       # The code in the documentation.
       - name: Test the documentation
         run: cargo test --workspace --doc
+
+  # Each small change that cargo-mutants makes to the library, such as a comparison turned around, has to
+  # make a test fail. A pull request's are those to the lines that it changes, and a run by hand makes all
+  # of them. One that no test can tell from the code as it is, is left out by name in .cargo/mutants.toml.
+  mutants:
+    name: Mutants
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          # The base, to take the pull request's change from.
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # A mutant that makes the tests hang fails this too, since a hang doesn't say what is wrong.
+      - name: Mutate and test
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE" ]; then
+            git diff "origin/$BASE...HEAD" > "$RUNNER_TEMP/changed.diff"
+            cargo mutants --jobs 2 --timeout 60 --in-diff "$RUNNER_TEMP/changed.diff"
+          else
+            cargo mutants --jobs 2 --timeout 60
+          fi

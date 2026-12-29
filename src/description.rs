@@ -78,6 +78,8 @@ mod tests {
 
     #[test]
     fn a_description_is_read_as_it_was_sent_and_nothing_else_is() {
+        // An application's contract has a field of this size.
+        assert_eq!(Description::LONGEST, 1040);
         let long = "é".repeat(NAME);
         for (name, kept) in [("Photos", "Photos"), ("", ""), (&long, &long[..NAME])] {
             let sent = Description::new([7; 16], name);

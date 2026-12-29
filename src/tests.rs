@@ -204,21 +204,28 @@ async fn a_folder_comes_a_page_at_a_time_and_whole_only_as_far_as_was_asked() {
 async fn a_page_that_was_not_waited_for_is_in_the_next() {
     let giver = Giver::new();
     let (taker, _running, _session) = joined(giver.bindings()).await;
-    let let_go = Arc::new(AtomicBool::new(false));
-    let slow = Folder(Arc::new(Slow(let_go.clone())));
+    let let_go = LetGo::default();
+    let slow = Folder(Arc::new(Slow(let_go.0.clone())));
     let offer = giver.offer(&slow, "disk");
     let listing = taker.list(offer.description(), &Address::offer()).await;
     let mut listing = listing.expect("asked");
+    // A page waits for one entry past it, to know that there is another, and for no more.
+    let soon = std::time::Duration::from_secs(5);
+    let all_but_one = tokio::time::timeout(soon, listing.page(63)).await;
+    assert_eq!(
+        all_but_one.expect("come").expect("listed").entries.len(),
+        63
+    );
     let waited = tokio::time::timeout(std::time::Duration::from_millis(100), listing.page(100));
     assert!(waited.await.is_err());
-    let_go.store(true, Ordering::SeqCst);
+    drop(let_go);
     let page = within(listing.page(100)).await.expect("listed");
     let names: Vec<_> = page
         .entries
         .iter()
         .map(|entry| entry.name.to_string())
         .collect();
-    assert_eq!(names, (0..65).map(|n| n.to_string()).collect::<Vec<_>>());
+    assert_eq!(names, ["63", "64"]);
 }
 
 /// A folder of 65, whose last one comes only once it is let go: 64 are read at a time.
@@ -248,6 +255,16 @@ impl Entries for Slowly {
     }
 }
 
+/// Lets go of what waits for it once this is dropped, as when a test fails.
+#[derive(Default)]
+struct LetGo(Arc<AtomicBool>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// A folder that answers no request, as on a disk that has stopped, and counts those that wait.
 struct Stuck(Arc<AtomicUsize>, Arc<AtomicBool>);
 
@@ -266,14 +283,16 @@ async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_
     let giver = Giver::new();
     let (taker, _running, _session) = joined(giver.bindings()).await;
     let waiting = Arc::new(AtomicUsize::new(0));
-    let let_go = Arc::new(AtomicBool::new(false));
-    let folder = Folder(Arc::new(Stuck(waiting.clone(), let_go.clone())));
+    let let_go = LetGo::default();
+    let folder = Folder(Arc::new(Stuck(waiting.clone(), let_go.0.clone())));
+    let soon = std::time::Duration::from_secs(5);
     let offer = giver.offer(&folder, "disk");
     let root = Address::offer();
     let while_a_little = || tokio::time::sleep(std::time::Duration::from_millis(5));
     for _ in 0..40 {
         let listing = taker.list(offer.description(), &root);
-        let listing = listing.await.expect("asked");
+        let listing = tokio::time::timeout(soon, listing).await;
+        let listing = listing.expect("there is room").expect("asked");
         while_a_little().await;
         drop(listing);
     }
@@ -284,9 +303,8 @@ async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_
     let mut listing = listing.await.expect("asked");
     while_a_little().await;
     drop(offer);
-    let ended = listing.page(1).await;
-    let_go.store(true, Ordering::SeqCst);
-    assert_eq!((stuck, ended), (8, Err(NotListed::Unoffered)));
+    let ended = tokio::time::timeout(soon, listing.page(1)).await;
+    assert_eq!((stuck, ended), (8, Ok(Err(NotListed::Unoffered))));
 }
 
 /// A folder with one entry in it.
@@ -320,14 +338,20 @@ async fn what_is_too_long_to_send_is_cut() {
         is: Is::Unread("é".repeat(1000)),
     };
     let name = || Found {
-        name: vec![b'a'; 2000],
+        name: vec![b'a'; 1025],
         link: false,
         is: Is::Folder,
+    };
+    let longest = || Found {
+        name: vec![b'a'; 1024],
+        link: false,
+        is: Is::Unread("as it was".to_owned()),
     };
     let too_long = "its name is too long".to_owned();
     for (one, length, why) in [
         (One(reason), 1, "é".repeat(512)),
         (One(name), 1024, too_long),
+        (One(longest), 1024, "as it was".to_owned()),
     ] {
         let offer = giver.offer(&Folder(Arc::new(one)), "");
         let listing = taker.list(offer.description(), &Address::offer()).await;

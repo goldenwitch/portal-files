@@ -130,7 +130,10 @@ impl<S: Session> Listing<S> {
 
     /// Returns once `many` entries wait to be given, or no more come.
     async fn wait_for(&mut self, many: usize) {
-        while self.came.len() < many && self.ended.is_none() {
+        loop {
+            if self.ended.is_some() || self.came.len() >= many {
+                return;
+            }
             match self.take().await {
                 Ok(Some(entry)) => self.came.push_back(entry),
                 Ok(None) => self.ended = Some(Ok(())),
@@ -187,7 +190,7 @@ impl<S: Session> Drop for Listing<S> {
 /// The time that is `nanoseconds` after the start of 1970, or before it; none if this system can't tell it.
 fn time(nanoseconds: i64) -> Option<SystemTime> {
     let away = Duration::from_nanos(nanoseconds.unsigned_abs());
-    if nanoseconds < 0 {
+    if nanoseconds.is_negative() {
         SystemTime::UNIX_EPOCH.checked_sub(away)
     } else {
         SystemTime::UNIX_EPOCH.checked_add(away)
@@ -262,3 +265,40 @@ impl fmt::Display for NotListed {
 }
 
 impl std::error::Error for NotListed {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_can_be_before_1970() {
+        let (then, away) = (SystemTime::UNIX_EPOCH, Duration::from_micros(1));
+        assert_eq!(time(1000), Some(then + away));
+        assert_eq!(time(-1000), Some(then - away));
+        assert_eq!(time(0), Some(then));
+    }
+
+    #[test]
+    fn each_error_is_in_words_of_its_own() {
+        let said = [
+            NotListed::Unoffered,
+            NotListed::Absent,
+            NotListed::NotAFolder,
+            NotListed::Unreadable("a bad sector".to_owned()),
+            NotListed::TooMany,
+            NotListed::Lost,
+            NotListed::Fault,
+        ];
+        let said = said.map(|why| why.to_string());
+        let mut each = said.to_vec();
+        each.extend([
+            crate::NotAName.to_string(),
+            crate::NotADescription.to_string(),
+        ]);
+        assert!(each.iter().all(|said| said.contains(' ')), "{each:?}");
+        each.sort();
+        each.dedup();
+        assert_eq!(each.len(), said.len() + 2);
+        assert_eq!(said[3], "it can't be read: a bad sector");
+    }
+}
