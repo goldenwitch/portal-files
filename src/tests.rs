@@ -10,7 +10,7 @@ use contracts_portal::memory::Memory;
 
 use crate::files::{self, List, list};
 use crate::tree::{Entries, Found, Is, NotOpened, Tree};
-use crate::{Address, Description, Folder, Giver, NotListed, Taker, What};
+use crate::{Address, Description, Entry, Folder, Giver, Listing, NotListed, Taker, What};
 
 /// A folder of `length` folders, whose third can't be looked at, and which can be read as far as `readable`.
 struct Failing {
@@ -88,6 +88,12 @@ fn failing(length: usize, readable: usize) -> (Folder, Arc<AtomicUsize>) {
     (Folder(Arc::new(tree)), read)
 }
 
+/// The next entry, by itself.
+async fn next(listing: &mut Listing<Memory>) -> Result<Option<Entry>, NotListed> {
+    let page = within(listing.page(1)).await?;
+    Ok(page.entries.into_iter().next())
+}
+
 /// The names that come, and why no more do, if they aren't all.
 async fn names(
     taker: &Taker<Memory>,
@@ -97,7 +103,7 @@ async fn names(
     let mut names = Vec::new();
     let mut listing = within(taker.list(offer, address)).await.expect("asked");
     loop {
-        match within(listing.next()).await {
+        match next(&mut listing).await {
             Ok(Some(entry)) => names.push(entry.name.to_string()),
             Ok(None) => return (names, None),
             Err(why) => return (names, Some(why)),
@@ -126,23 +132,120 @@ async fn an_entry_that_cant_be_read_is_passed_over_and_a_folder_that_cant_ends_t
     let listing = taker.list(offer.description(), &Address::offer()).await;
     let mut listing = listing.expect("asked");
     let mut unread = Vec::new();
-    while let Some(entry) = within(listing.next()).await.expect("listed") {
+    while let Some(entry) = next(&mut listing).await.expect("listed") {
         if entry.what != What::Folder {
             unread.push((entry.name.to_string(), entry.link, entry.what));
         }
     }
     let why = What::Unreadable("a bad\u{fffd}sector".to_owned());
     assert_eq!(unread, [("3".to_owned(), true, why)]);
-    assert_eq!(within(listing.next()).await, Ok(None), "it stays listed");
+    assert_eq!(next(&mut listing).await, Ok(None), "it stays listed");
     let cut = giver.offer(&failing(4, 2).0, "disk");
     let listing = taker.list(cut.description(), &Address::offer()).await;
     let mut listing = listing.expect("asked");
-    while within(listing.next())
-        .await
-        .is_ok_and(|entry| entry.is_some())
-    {}
-    let again = within(listing.next()).await;
+    while next(&mut listing).await.is_ok_and(|entry| entry.is_some()) {}
+    let again = next(&mut listing).await;
     assert!(matches!(again, Err(NotListed::Unreadable(_))), "{again:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_folder_comes_a_page_at_a_time_and_whole_only_as_far_as_was_asked() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    let root = Address::offer();
+    // What each page has, and whether it says that there is another, until one says that there isn't.
+    let pages = async |length, readable, most| {
+        let offer = giver.offer(&failing(length, readable).0, "disk");
+        let listing = taker.list(offer.description(), &root).await;
+        let mut listing = listing.expect("asked");
+        let mut pages = Vec::new();
+        loop {
+            match within(listing.page(most)).await {
+                Ok(page) => {
+                    pages.push(page.entries.len());
+                    if !page.more {
+                        return (pages, None);
+                    }
+                }
+                Err(why) => return (pages, Some(why)),
+            }
+        }
+    };
+    let bad = NotListed::Unreadable("a bad sector".to_owned());
+    assert_eq!(pages(25, 26, 10).await, (vec![10, 10, 5], None));
+    assert_eq!(pages(20, 21, 10).await, (vec![10, 10], None));
+    assert_eq!(pages(0, 1, 10).await, (vec![0], None));
+    assert_eq!(pages(3, 4, 0).await, (vec![1, 1, 1], None));
+    assert_eq!(pages(3, 4, usize::MAX).await, (vec![3], None));
+    // What was read before a failure comes, and then the failure.
+    assert_eq!(pages(25, 15, 10).await, (vec![10, 5], Some(bad.clone())));
+    assert_eq!(pages(25, 10, 10).await, (vec![10], Some(bad.clone())));
+    assert_eq!(pages(25, 0, 10).await, (vec![], Some(bad.clone())));
+
+    for (length, readable, most, whole) in [
+        (25, 26, 25, Ok(25)),
+        (25, 26, 24, Err(NotListed::TooMany)),
+        (0, 1, 0, Ok(0)),
+        (1, 2, 0, Err(NotListed::TooMany)),
+        (25, 10, 25, Err(bad)),
+        (usize::MAX, usize::MAX, 1000, Err(NotListed::TooMany)),
+    ] {
+        let (folder, read) = failing(length, readable);
+        let offer = giver.offer(&folder, "disk");
+        let listing = taker.list(offer.description(), &root).await;
+        let entries = within(listing.expect("asked").whole(most)).await;
+        assert_eq!(entries.map(|entries| entries.len()), whole);
+        idle().await;
+        assert!(read.load(Ordering::SeqCst) < most + 300);
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_was_not_waited_for_is_in_the_next() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    let let_go = Arc::new(AtomicBool::new(false));
+    let slow = Folder(Arc::new(Slow(let_go.clone())));
+    let offer = giver.offer(&slow, "disk");
+    let listing = taker.list(offer.description(), &Address::offer()).await;
+    let mut listing = listing.expect("asked");
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(100), listing.page(100));
+    assert!(waited.await.is_err());
+    let_go.store(true, Ordering::SeqCst);
+    let page = within(listing.page(100)).await.expect("listed");
+    let names: Vec<_> = page
+        .entries
+        .iter()
+        .map(|entry| entry.name.to_string())
+        .collect();
+    assert_eq!(names, (0..65).map(|n| n.to_string()).collect::<Vec<_>>());
+}
+
+/// A folder of 65, whose last one comes only once it is let go: 64 are read at a time.
+struct Slow(Arc<AtomicBool>);
+
+impl Tree for Slow {
+    fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
+        Ok(Box::new(Slowly(0, self.0.clone())))
+    }
+}
+
+struct Slowly(usize, Arc<AtomicBool>);
+
+impl Entries for Slowly {
+    fn next(&mut self) -> Option<Result<Found, String>> {
+        while self.0 == 64 && !self.1.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let name = self.0.to_string().into_bytes();
+        let (link, is) = (false, Is::Folder);
+        self.0 += 1;
+        (self.0 <= 65).then_some(Ok(Found { name, link, is }))
+    }
+
+    fn still_there(&self) -> bool {
+        true
+    }
 }
 
 /// A folder that answers no request, as on a disk that has stopped, and counts those that wait.
@@ -181,7 +284,7 @@ async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_
     let mut listing = listing.await.expect("asked");
     while_a_little().await;
     drop(offer);
-    let ended = listing.next().await;
+    let ended = listing.page(1).await;
     let_go.store(true, Ordering::SeqCst);
     assert_eq!((stuck, ended), (8, Err(NotListed::Unoffered)));
 }
@@ -228,7 +331,7 @@ async fn what_is_too_long_to_send_is_cut() {
     ] {
         let offer = giver.offer(&Folder(Arc::new(one)), "");
         let listing = taker.list(offer.description(), &Address::offer()).await;
-        let entry = within(listing.expect("asked").next()).await;
+        let entry = next(&mut listing.expect("asked")).await;
         let entry = entry.expect("listed").expect("an entry");
         assert_eq!(entry.name.as_bytes().len(), length);
         assert_eq!(entry.what, What::Unreadable(why));
@@ -245,7 +348,7 @@ async fn a_folder_is_read_no_faster_than_it_is_taken_and_no_more_once_it_is_let_
         .list(offer.description(), &Address::offer())
         .await
         .expect("asked");
-    within(listing.next()).await.expect("listed");
+    next(&mut listing).await.expect("listed");
     idle().await;
     let ahead = read.load(Ordering::SeqCst);
     assert!(ahead <= 256, "{ahead} were read for one that was taken");
@@ -281,12 +384,12 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
         .list(second.description(), &root)
         .await
         .expect("asked");
-    within(listing.next()).await.expect("listed");
+    next(&mut listing).await.expect("listed");
     let gone = first.description().clone();
     drop(first);
     // What had been sent before still comes.
     let ended = loop {
-        match within(listing.next()).await {
+        match next(&mut listing).await {
             Ok(entry) => assert!(entry.is_some()),
             Err(why) => break why,
         }
@@ -295,10 +398,10 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
     let again = names(&taker, &gone, &root).await;
     assert_eq!(again, (Vec::new(), Some(NotListed::Unoffered)));
     // The other offer of the same folder goes on, until the session doesn't.
-    within(other.next()).await.expect("listed");
+    next(&mut other).await.expect("listed");
     lose(&session);
     let ended = loop {
-        match within(other.next()).await {
+        match next(&mut other).await {
             Ok(entry) => assert!(entry.is_some()),
             Err(why) => break why,
         }

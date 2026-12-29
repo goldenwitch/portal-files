@@ -44,19 +44,21 @@ fn share(giver: &Giver) -> std::io::Result<(Offer, Vec<u8>)> {
 
 ## On the taker's computer
 
-The application lists the folder, and shows each entry as it comes:
+The application lists the folder, and shows a page of it at a time:
 
 ```rust
 use contracts_behaviors::Session;
 use portal_files::{Address, Description, NotListed, Taker, What};
 
-async fn show<S: Session>(taker: &Taker<S>, description: &[u8]) -> Result<(), NotListed> {
+/// Shows the first hundred things in a folder, and says whether there are more.
+async fn show<S: Session>(taker: &Taker<S>, description: &[u8]) -> Result<bool, NotListed> {
     let Ok(photos) = Description::from_bytes(description) else {
         return Err(NotListed::Fault);
     };
     println!("{}", photos.name());
     let mut listing = taker.list(&photos, &Address::offer()).await?;
-    while let Some(entry) = listing.next().await? {
+    let page = listing.page(100).await?;
+    for entry in page.entries {
         match entry.what {
             What::Folder => println!("{}/", entry.name),
             What::File { length, .. } => println!("{}, {length} bytes", entry.name),
@@ -64,7 +66,7 @@ async fn show<S: Session>(taker: &Taker<S>, description: &[u8]) -> Result<(), No
             What::Unreadable(why) => println!("{}: {why}", entry.name),
         }
     }
-    Ok(())
+    Ok(page.more)
 }
 ```
 
@@ -78,12 +80,14 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
 }
 ```
 
-- **Entries come one at a time,** in the order that the giver's system has them. The application sorts them as the
-  person wants.
-- **The giver reads no more than a few hundred entries ahead** of what the application has taken. Dropping the `Listing`
-  stops it.
-- **A folder can have more entries than the application has room for,** or a giver can go on sending them. An
-  application that keeps them all stops at some number.
+- **`page` gives as many entries as the application asks for,** at most, and says whether there is another page. The
+  application keeps the `Listing` to get that one, and drops it when the person has seen enough. The giver reads no more
+  than a few hundred entries ahead.
+- **`whole` gives all of them at once,** or `TooMany` if there are more than the application says that it takes. One
+  that sorts the entries, or goes through all the folders in a folder, uses this.
+- **Every call has a most,** because a folder can have more entries than the application has room for, and a giver can
+  send entries without end. An application that goes through many folders counts them all together too.
+- **Entries come in the order that the giver's system has them.**
 - **A listing isn't kept up to date.** The application lists the folder again to see what has changed.
 - **Eight folders can be listed at once** in one session. The next waits until one of those has ended or is dropped. So
   an application that goes through all the folders in a folder finishes one `Listing` before it lists the folders that
@@ -111,7 +115,7 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
 
 ## When there is no list
 
-`list` and `next` say why:
+`list`, `page` and `whole` say why:
 
 | | |
 | --- | --- |
@@ -119,6 +123,7 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
 | `Absent` | Nothing is there now, or only a link that can't be followed. Or the folder was there, and was moved or deleted as it was listed: the entries before that are good. |
 | `NotAFolder` | It is something else now, such as a file. |
 | `Unreadable` | The giver can't read it, or the rest of it, and says why. The entries before that are good. Linux gives this for an address of more than 4,096 bytes. |
+| `TooMany` | `whole` was asked for fewer than there are. |
 | `Lost` | The session ended. The application needs a new session, and a new description. |
 | `Fault` | The giver's library sent something that this one doesn't take, such as a name with a slash in it. |
 

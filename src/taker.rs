@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! The computer that uses what another offers.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
@@ -41,8 +42,8 @@ impl<S: Session> Taker<S> {
         Self(kinds)
     }
 
-    /// Lists the folder at `address` in `offer`. Its entries come from [`Listing::next`], as does why there are none. Eight
-    /// folders can be listed at once, and the next waits for one of them to be done with.
+    /// Lists the folder at `address` in `offer`. Its entries come from [`Listing::page`] or [`Listing::whole`], as does why there
+    /// are none. Eight folders can be listed at once, and the next waits for one of them to be done with.
     ///
     /// # Errors
     ///
@@ -65,6 +66,7 @@ impl<S: Session> Taker<S> {
             kinds: self.0.clone(),
             id: entries.id(),
             entries,
+            came: VecDeque::new(),
             ended: None,
         })
     }
@@ -75,31 +77,69 @@ pub struct Listing<S: Session> {
     kinds: TakerKinds<S>,
     id: ConversationId,
     entries: Awaited<list::Received>,
+    /// What has come and has not been given.
+    came: VecDeque<Entry>,
     /// How it ended, once it has.
     ended: Option<Result<(), NotListed>>,
 }
 
+/// Some of what is in a folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    /// In the order that the giver's system has them.
+    pub entries: Vec<Entry>,
+    /// Whether there is another page. It can turn out to be why no more entries come.
+    pub more: bool,
+}
+
 impl<S: Session> Listing<S> {
-    /// The next entry, in the order that the giver's system has them; none once the whole folder is listed. Asked again
-    /// after the end, it says the same.
+    /// The next entries, `most` of them at most, and one at least unless the folder has no more. The giver reads little
+    /// further until the next page is asked for. If this is dropped as it waits, what had come is in the next page.
     ///
     /// # Errors
     ///
-    /// Why there are no more, though the folder isn't listed whole.
-    pub async fn next(&mut self) -> Result<Option<Entry>, NotListed> {
-        if let Some(ended) = &self.ended {
-            return ended.clone().map(|()| None);
+    /// Why no more come, though the folder isn't listed whole. The pages before are good.
+    pub async fn page(&mut self, most: usize) -> Result<Page, NotListed> {
+        let most = most.max(1);
+        // One past the page tells whether there is another.
+        self.wait_for(most.saturating_add(1)).await;
+        let failed = matches!(self.ended, Some(Err(_)));
+        if self.came.is_empty()
+            && let Some(Err(why)) = &self.ended
+        {
+            return Err(why.clone());
         }
-        let next = self.take().await;
-        match &next {
-            Ok(Some(_)) => {}
-            Ok(None) => self.ended = Some(Ok(())),
-            Err(why) => {
-                self.ended = Some(Err(why.clone()));
-                self.stop();
+        let entries = self.came.drain(..most.min(self.came.len())).collect();
+        let more = failed || !self.came.is_empty();
+        Ok(Page { entries, more })
+    }
+
+    /// All the entries that haven't been in a page, if they are `most` at most.
+    ///
+    /// # Errors
+    ///
+    /// There are more than that, or why they can't all be had.
+    pub async fn whole(mut self, most: usize) -> Result<Vec<Entry>, NotListed> {
+        self.wait_for(most.saturating_add(1)).await;
+        match self.ended.take() {
+            Some(Err(why)) => Err(why),
+            _ if self.came.len() > most => Err(NotListed::TooMany),
+            _ => Ok(std::mem::take(&mut self.came).into()),
+        }
+    }
+
+    /// Returns once `many` entries wait to be given, or no more come.
+    async fn wait_for(&mut self, many: usize) {
+        while self.came.len() < many && self.ended.is_none() {
+            match self.take().await {
+                Ok(Some(entry)) => self.came.push_back(entry),
+                Ok(None) => self.ended = Some(Ok(())),
+                Err(why) => {
+                    self.ended = Some(Err(why));
+                    self.stop();
+                }
             }
         }
-        next
     }
 
     async fn take(&mut self) -> Result<Option<Entry>, NotListed> {
@@ -199,6 +239,8 @@ pub enum NotListed {
     NotAFolder,
     /// It can't be read, or no more of it can, and why, for a person to read.
     Unreadable(String),
+    /// It has more entries than were asked for.
+    TooMany,
     /// The session ended.
     Lost,
     /// The two computers' libraries don't understand each other.
@@ -212,6 +254,7 @@ impl fmt::Display for NotListed {
             Self::Absent => f.write_str("there is nothing there"),
             Self::NotAFolder => f.write_str("it isn't a folder"),
             Self::Unreadable(why) => write!(f, "it can't be read: {why}"),
+            Self::TooMany => f.write_str("it has too many files and folders in it"),
             Self::Lost => f.write_str("the session with the other computer ended"),
             Self::Fault => f.write_str("the other computer answered with something else"),
         }

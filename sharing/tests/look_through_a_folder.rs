@@ -38,9 +38,9 @@ async fn list(
     offer: &Description,
     address: &Address,
 ) -> Result<BTreeMap<String, Entry>, NotListed> {
-    let mut listing = within(taker.list(offer, address)).await?;
+    let listing = within(taker.list(offer, address)).await?;
     let mut entries = BTreeMap::new();
-    while let Some(entry) = within(listing.next()).await? {
+    for entry in within(listing.whole(10_000)).await? {
         let twice = entries.insert(entry.name.to_string(), entry);
         assert_eq!(twice, None);
     }
@@ -288,8 +288,8 @@ async fn half_listed(
     }
     let listing = within(guest.taker.list(offer, address)).await;
     let mut listing = listing.expect("asked");
-    let first = within(listing.next()).await.expect("listed");
-    assert!(first.is_some());
+    let first = within(listing.page(1)).await.expect("listed");
+    assert!(first.more);
     idle().await;
     listing
 }
@@ -298,14 +298,17 @@ async fn half_listed(
 async fn rest(listing: &mut portal_files::Listing<Memory>) -> (usize, Result<(), NotListed>) {
     let mut came = 0;
     loop {
-        match within(listing.next()).await {
-            Ok(Some(entry)) => {
-                let name = entry.name.to_string();
-                assert!(name.starts_with("mine-"), "{name}");
-                came += 1;
-            }
-            Ok(None) => return (came, Ok(())),
+        let page = match within(listing.page(50)).await {
+            Ok(page) => page,
             Err(why) => return (came, Err(why)),
+        };
+        for entry in &page.entries {
+            let name = entry.name.to_string();
+            assert!(name.starts_with("mine-"), "{name}");
+        }
+        came += page.entries.len();
+        if !page.more {
+            return (came, Ok(()));
         }
     }
 }

@@ -20,6 +20,6 @@ mod tree;
 pub use address::{Address, Name, NotAName};
 pub use description::{Description, NotADescription};
 pub use giver::{Folder, Giver, GiverBindings, Offer};
-pub use taker::{Entry, Etag, Listing, NotListed, Taker, TakerBindings, TakerKinds, What};
+pub use taker::{Entry, Etag, Listing, NotListed, Page, Taker, TakerBindings, TakerKinds, What};
 
 contracts_behaviors::include_contract!(files);
