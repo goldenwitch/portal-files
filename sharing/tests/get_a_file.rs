@@ -17,12 +17,14 @@ use portal_files::{Address, Description, Name, NotGot, Piece, Saving, Taker, Wan
 
 use support::{at, session, shared};
 
+/// What is in a file that has little more than `about` bytes.
 async fn get(
     taker: &Taker<Memory>,
     offer: &Description,
     address: &Address,
+    about: usize,
 ) -> Result<Vec<u8>, NotGot> {
-    let getting = taker.get(offer, address, Want::Whole, 1 << 18);
+    let getting = taker.get(offer, address, Want::Whole, about as u64 + 1000);
     let mut getting = within(getting).await?;
     let mut all = Vec::new();
     while let Some(piece) = within(getting.next()).await? {
@@ -74,7 +76,7 @@ async fn a_file_that_was_listed_is_got_and_saved() {
         .get(&offer, &address, Want::Unless(etag.clone()), 1 << 30);
     assert_eq!(within(again).await.err(), Some(NotGot::Same));
     owner.stop();
-    let after = get(&guest.taker, &offer, &address).await;
+    let after = get(&guest.taker, &offer, &address, 0).await;
     assert_eq!(after, Err(NotGot::Unoffered));
 }
 
@@ -118,7 +120,11 @@ async fn a_link_gives_what_is_in_the_folder_and_nothing_from_outside() {
         (at(&[]), Err(NotGot::NotAFile)),
         (at(&["pipe"]), Err(NotGot::NotAFile)),
     ] {
-        assert_eq!(get(&guest.taker, &offer, &address).await, is, "{address:?}");
+        assert_eq!(
+            get(&guest.taker, &offer, &address, 0).await,
+            is,
+            "{address:?}"
+        );
     }
 }
 
@@ -135,7 +141,9 @@ async fn the_systems_own_files_come_though_they_say_a_wrong_length() {
             continue;
         };
         let names: Vec<_> = path[1..].split('/').collect();
-        let came = get(&guest.taker, &offer, &at(&names)).await.expect("got");
+        let came = get(&guest.taker, &offer, &at(&names), is.len())
+            .await
+            .expect("got");
         // Some of what the kernel says of a processor changes from one moment to the next.
         let same = came == is || (path == "/proc/cpuinfo" && !came.is_empty());
         assert!(same, "{path}");
@@ -217,7 +225,7 @@ async fn a_file_changed_for_a_link_as_it_is_asked_for_gives_nothing_from_outside
         if begun.elapsed() > Duration::from_secs(10) {
             break;
         }
-        match get(&guest.taker, &offer, &at(&["a"])).await {
+        match get(&guest.taker, &offer, &at(&["a"]), 0).await {
             Ok(came) => {
                 assert_eq!(came, b"mine");
                 got += 1;
