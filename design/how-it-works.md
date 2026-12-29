@@ -140,7 +140,8 @@ last is for the giver's alone.
   Deleting a folder for good MUST NOT erase what is held in it for a change that isn't forgotten.
 - A file that is put MUST NOT have its name on the giver's disk until all of it has come.
 - A file that a taker gets and saves MUST NOT have its final name until it has come to its end. Where part of it
-  couldn't be read, the library MUST tell the taker's application of each gap.
+  couldn't be read, the library MUST tell the taker's application of each gap. [How a file is saved](saving.md) has charts of
+  what can become of it.
 - Whatever stops a list, if the journal still has its records afterwards, the giver MUST go on until the list is done or
   not done. What it couldn't put back MUST be in the remainder.
 - A taker MUST NOT be able to forget a change unless the offer allows it, or to see, undo or forget one in another
