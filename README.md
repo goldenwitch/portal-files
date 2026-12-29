@@ -7,8 +7,9 @@ Portal Files is a library, for applications that connect two computers.
 [Portal Rescue](https://github.com/goldenwitch/portal-rescue) is one.
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
+- [How it works](design/how-it-works.md): offers, addresses, changes and their outcomes, and the rules.
+- [Walkthroughs](design/walkthroughs.md): what happens, step by step, in each thing that a person does.
 - [Vocabulary](design/vocabulary.md)
-- [Proposals](design/proposals): what is agreed before it is built.
 
 ## Develop it
 

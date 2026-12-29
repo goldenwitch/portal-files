@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 # Walkthroughs
 
-What happens, step by step, when a person does each of these. They are the [journeys](../README.md) seen from inside,
-and follow from [what is decided](library.md). [The vocabulary](../vocabulary.md) defines the words.
+What happens, step by step, when a person does each of these. They are the [journeys](README.md) seen from inside. [How
+it works](how-it-works.md) has the rules that they follow, and [the vocabulary](vocabulary.md) defines the words.
 
-In each, the person uses the **taker's** computer, and the files are on the **giver's**. On both, the application is
-what the person sees, and the library is what it calls.
+Unless a walkthrough says otherwise, the person uses the **taker's** computer, and the files are on the **giver's**. On
+both, the application is what the person sees, and the library is what it calls.
 
 - **Get:** [look through a folder](#look-through-a-folder), [get a file](#get-a-file), [get a folder](#get-a-folder)
 - **Put:** [put a new file](#put-a-new-file), [replace a file](#replace-a-file), [edit a file](#edit-a-file), [make a
@@ -20,23 +20,26 @@ what the person sees, and the library is what it calls.
 
 ## In all of them
 
-- **The person stops a copy:** the library tells the other side, which stops too. What a get has saved stays, and is
-  said to be incomplete. What a put had written on the giver is erased.
-- **The connection is lost for a while:** what is under way waits, and goes on when it is back.
-- **It is lost for good during a change:** the person doesn't know whether the change was made. In the next session the
-  application asks what came of its request, by the name that it gave it.
+- **The person stops a get:** the giver stops sending. What was saved stays, under a name that says it is incomplete.
+- **The person stops a put:** the list that it is in is not done, and the giver erases what it had written. If the
+  operations have begun, the list goes on to its end.
+- **The connection is lost, and the session goes on:** what is under way waits, and goes on when it is back.
+- **The session ends:** each get ends, and so does each list whose operations haven't begun. If the person had asked for
+  a change, they don't know yet whether it was made. In the next session, their application asks for the outcome, by the
+  name that it gave the request.
 - **The offer doesn't allow it, or isn't offered any more:** the giver says which, and does nothing. The application
   knows from the description what an offer allows, so it can leave out what isn't.
 - **The giver's system refuses:** the change isn't made, and the person is told why.
-- **Every change** is a list of operations, most often of one. It is recorded before it is begun and again once it is
-  done, and is answered after that. If the giver's program stops between the two, it reverses what was done when it
-  starts again, which needs a journal that outlasts the program.
-- **Every outcome** is done, not done or not known yet, and can have a [remainder](library.md#outcomes). The application
-  shows the person what is in it: "your old `notes.txt` is still held, and another program has saved a file by that
-  name". It offers to put it somewhere else, or to forget it.
+- **Every change** is a list of operations, most often of one. The giver records it before it begins the operations and
+  again once they are done, and then answers. [How it works](how-it-works.md#the-journal-and-the-keeper) says what
+  becomes of one that is cut off between the two records.
+- **Every outcome** is done, not done or not known yet. The first two can have a [remainder](how-it-works.md#outcomes).
+  The application shows the person what is in it: "your old `notes.txt` is still held, and another program has saved a
+  file by that name". It offers to put it somewhere else, or to forget it.
 - **With no journal,** a change is made in the same way, and what it took out is then erased. The person is told
   beforehand that it can't be undone. If the program stops part-way through a list, nothing says what is left to
-  reverse, and what was taken out stays aside. An application with no such journal does best to send lists of one.
+  reverse, and what was taken out stays aside. An application whose folder has no journal, or one that doesn't outlast
+  the program, does best to send lists of one.
 
 ## Look through a folder
 
@@ -155,9 +158,9 @@ what the person sees, and the library is what it calls.
 - **The new place is in another of the giver's offers:** it is the same as within one, if the two have the same journal
   and the second allows putting. If they have journals of their own, no one record can say that it is done, and the
   giver refuses.
-- **The new place is on the taker's computer:** each computer has its own journal, so it is two changes. The application
-  gets it, and deletes the first only once all of it is there. If something stops between, there is one on each
-  computer.
+- **The new place is on the taker's computer:** the giver's journal has no record of what is saved there. So the
+  application gets it, and asks for the delete once all of it is there. If something stops between, there is one on each
+  computer. Undoing the delete puts the giver's back, and leaves the taker's where it is.
 - **A link in the folder led to something outside it:** it can lead elsewhere from the new place, since the link itself
   isn't changed.
 
@@ -225,7 +228,8 @@ The person selects forty photos and deletes them, or sends three settings files 
 2. They choose one, and *undo*. The giver looks at whether what the change left is still there, and does the reverse of
    each operation, the last one first. As with any list, they are done as a whole:
 
-   - a file or a folder that was put is taken out, and held. A folder that was made is, if it is empty
+   - a file or a folder that was put is taken out, and held. A folder goes with all that is in it now
+   - a folder that was made is taken out. If something is in it now, the undo is not done
    - a file that was replaced is swapped with the old one, and the new one is held
    - what was moved is moved back, in the same way
    - what was deleted is put back
@@ -237,8 +241,8 @@ The person selects forty photos and deletes them, or sends three settings files 
   what is there now. If the later change is theirs, they can undo that first. If it isn't, it stays, and they can have
   what is held put back at another place.
 - **Something else has the name of what was deleted:** neither is touched. It can be put back at another place.
-- **The folder that it was in has gone, or is somewhere else now:** the person is told. If that was deleted or moved
-  here, undoing that comes first.
+- **The folder that it was in has gone, or is somewhere else now:** the person is told. If they deleted or moved it
+  themselves, undoing that comes first.
 - **A keeper has it:** the giver gets it back first, beside its place, which can take long. The person can see how far
   that has got.
 - **The keeper can't give it back:** nothing is changed, and the person can try again.
@@ -252,8 +256,8 @@ program had saved a new file by the name of one of those.
    that `beach.jpg` has no place to go back to, because there is another file by that name.
 2. The person can look at both. They choose one of these, now or later:
 
-   - put it somewhere else, or under another name, which is a change like any other
-   - put it back at its place, once the other file has gone from there
+   - have it put back at another address, or by another name
+   - have it put back at its own, once the other file has gone from there
    - forget it, if they want the other one
 
 3. The journal records what they chose, and the remainder has one thing less.
@@ -271,9 +275,9 @@ program had saved a new file by the name of one of those.
 2. The person chooses what to forget, or the application does by its own rule: what is older than a month, all but the
    last few, or what takes most space.
 3. The giver records each as forgotten, and then erases it.
-4. Now and then, or when something seems wrong, the application has the library check the keeper against the journal.
-   The library erases what the keeper has and the journal doesn't, and records as lost what the journal has and the
-   keeper doesn't.
+4. Now and then, or when something seems wrong, the giver's application has the library check the keeper against the
+   journal. The library erases what the keeper has and the journal doesn't, and records as lost what the journal has and
+   the keeper doesn't.
 
 - **Someone emptied the keeper by other means:** the check finds that, and those changes are shown as ones that can't be
   undone. An undo before the check finds it for that one change.
@@ -282,19 +286,23 @@ program had saved a new file by the name of one of those.
 
 ## Let someone use a folder, and stop
 
-1. The person who has the folder chooses it, and what the other may do: get, put, delete, undo, forget.
-2. Their application attaches a journal, and a keeper if they want one, and offers the folder. It sends the other side
-   the description.
-3. The other person uses it as above. The owner sees each change in the journal, with who made it. *Undo* is for the
-   owner's own. To reverse the other's, they choose the change, and the application says whose it is.
-4. The owner stops offering the folder. The giver ends what is under way, and answers nothing more in it. The journal
-   stays, so the owner can still undo what was done.
+The person here is the folder's owner, at the giver's computer.
 
-- **The other side uses an old description:** it finds nothing, since the giver looks at the offer each time.
+1. The owner chooses the folder, who may use it, and what each of them may do: get, put, delete, undo, forget.
+2. Their application attaches a journal, and a keeper if they want one. It offers the folder in the session with each
+   person's computer, and sends each the description.
+3. Those people use it as above. The owner sees each change in the journal, with who asked for it. *Undo* offers the
+   changes that the owner made through the application. To reverse someone else's, the owner chooses that change, and
+   the application says whose it is.
+4. The owner stops offering the folder to one of them, or to all. The giver ends what is under way, and answers nothing
+   more in it. The journal stays, so the owner can still undo what was done.
+
+- **Someone uses an old description:** they find nothing, since the giver looks at the offer each time.
 
 ## Restart the giver's computer
 
-1. The person asks for a restart. The application lists what is being got, and says that it will be cut off.
+1. Someone asks for the giver's computer to restart, at that computer or at a taker's. The giver's application lists
+   each get under way, from every taker, and whichever application they are at says that those will be cut off.
 2. If the journal doesn't outlast the program, nothing can be undone after this. The application sees what is held, and
    decides with the person whether to put it back, forget it, or leave it on the disk. What it leaves is under the
    giver's own names, which the library gives to the application.

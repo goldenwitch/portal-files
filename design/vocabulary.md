@@ -3,14 +3,15 @@
 
 *Session* is as in [Portal's vocabulary](https://github.com/goldenwitch/portal/blob/main/spec/vocabulary.md).
 
-- **Application**: the program that uses Portal Files, with a part on each of the two computers.
-- **Other computer**: in a journey, the one that the person isn't using.
-- **Offer**: a folder, or the contents of one file wherever they come from, that one computer lets the other use. It
-  says what the other can do with it.
-- **Description**: what an application sends the other side to tell it of an offer: enough to show it to a person,
+- **Application**: the program that uses Portal Files. It runs on each computer that makes or uses offers.
+- **Other computer**: in a journey, the one that has the files, or that they are put on, and that the person isn't
+  using.
+- **Offer**: a folder, or the contents of one file wherever they come from, that one computer lets another use, in one
+  session. It says what that one can do with it.
+- **Description**: what the giver's application sends the taker's to tell it of an offer: enough to show it to a person,
   decide about it and use it.
-- **Giver** and **taker**: the side that made an offer, and the side that uses it. Each side is the giver of its own
-  offers and the taker of the other's.
+- **Giver** and **taker**: for one offer, the computer that made it, and the one that uses it. In a session, a computer
+  can be the giver of some offers and the taker of others.
 - **Address**: what is meant in an offer, as the names from the offer down to it. It is the same whatever system either
   computer runs.
 - **Entry**: a file, a folder, a link, or something else that has a name in a folder.
@@ -22,8 +23,8 @@
 - **Copy**: the work of making one file or one folder again somewhere else, on the other computer or on another disk. It
   lasts until all of it has arrived or it ends early. What it makes is a file or a folder, and not "a copy".
 - **Gap**: a part of a file that couldn't be read, known by where it is and how long.
-- **Operation**: one thing asked for in an offered folder: a file or a folder put, moved or deleted, a folder made, a
-  change undone, or a change forgotten.
+- **Operation**: one thing asked for in an offered folder: a file or a folder put, moved or deleted, a folder made,
+  something held put back, or a change undone or forgotten.
 - **Change**: a list of operations that is asked for in one request, and done as a whole.
 - **Held**: kept so that a change can be undone. What is held is aside or in a keeper.
 - **Aside**: on the giver's disk, near the place that it was taken from, under a name of the library's own.
