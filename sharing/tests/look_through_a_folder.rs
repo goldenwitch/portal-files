@@ -2,6 +2,8 @@
 //! `docs/look-through-a-folder.md`, on folders of this computer.
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -11,27 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use contracts_behaviors::testing::{idle, sides_as, within};
+use contracts_behaviors::testing::{idle, within};
 use contracts_portal::memory::Memory;
-use portal_files::{Address, Description, Entry, Folder, Name, NotListed, Taker, What};
+use portal_files::{Address, Description, Entry, Folder, NotListed, Taker, What};
 use sharing::guest::Guest;
-use sharing::owner::Owner;
 
-async fn session() -> (Owner<Memory>, Guest<Memory>) {
-    let sides = sides_as(&sharing::sharing::contract(), sharing::sharing::owner::SIDE).await;
-    let (owner, guest, _) = sides.expect("both sides");
-    let owner = Owner::run(owner).expect("the owner's side");
-    let guest = Guest::run(guest).expect("the guest's side");
-    (owner, guest)
-}
-
-fn at(names: &[&str]) -> Address {
-    let name = |name: &&str| Name::new(name.as_bytes()).expect("a name");
-    names
-        .iter()
-        .map(name)
-        .fold(Address::offer(), |address, name| address.join(&name))
-}
+use support::{at, session, shared};
 
 async fn list(
     taker: &Taker<Memory>,
@@ -49,13 +36,6 @@ async fn list(
 
 fn names(entries: &BTreeMap<String, Entry>) -> Vec<&str> {
     entries.keys().map(String::as_str).collect()
-}
-
-/// Shares `folder` with the guest, and gives the description that came.
-async fn shared(owner: &Owner<Memory>, guest: &Guest<Memory>, folder: &Path) -> Description {
-    let folder = Folder::at(folder).expect("a folder");
-    owner.share(&folder, "Photos");
-    within(guest.offers()).await.pop().expect("offered")
 }
 
 #[tokio::test(start_paused = true)]

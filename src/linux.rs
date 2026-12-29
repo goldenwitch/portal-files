@@ -12,7 +12,7 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 
 use crate::address::Address;
-use crate::tree::{Entries, Found, Is, NotOpened, Tree};
+use crate::tree::{Contents, Entries, Found, Is, NotOpened, State, Tree};
 
 /// How many times an open is tried again that the kernel gave up because something moved meanwhile.
 const TRIES: usize = 64;
@@ -54,14 +54,12 @@ fn why(error: Errno) -> String {
 impl Tree for Root {
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         let not = |error| match error {
-            // A link to itself, or through the system's own, leads to nothing.
-            Errno::NOENT | Errno::LOOP => NotOpened::Absent,
             // Either what is there is no folder, or something on the way isn't, and then nothing is there.
             Errno::NOTDIR => match open_in(&self.0, address.as_bytes(), OFlags::PATH) {
-                Ok(_) => NotOpened::NotFolder,
+                Ok(_) => NotOpened::Other,
                 Err(_) => NotOpened::Absent,
             },
-            error => NotOpened::Unreadable(why(error)),
+            error => not_opened(error),
         };
         let folder = open_in(&self.0, address.as_bytes(), OFlags::DIRECTORY).map_err(not)?;
         let entries = Dir::read_from(&folder).map_err(not)?;
@@ -71,6 +69,70 @@ impl Tree for Root {
             folder,
             entries,
         }))
+    }
+
+    fn read(&self, address: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+        let address = address.as_bytes();
+        // Looked at first, since to open some devices and pipes is to do something with them.
+        let found = open_in(&self.0, address, OFlags::PATH).map_err(not_opened)?;
+        let is_file = |opened: &OwnedFd| {
+            let stat = rustix::fs::fstat(opened).map_err(not_opened)?;
+            Ok(FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile)
+        };
+        if !is_file(&found)? {
+            return Err(NotOpened::Other);
+        }
+        // Another program can have put something else there, which isn't waited for.
+        let flags = OFlags::NONBLOCK.union(OFlags::NOCTTY);
+        let file = open_in(&self.0, address, flags).map_err(not_opened)?;
+        if !is_file(&file)? {
+            return Err(NotOpened::Other);
+        }
+        Ok(Box::new(Read {
+            root: self.0.clone(),
+            address: address.to_owned(),
+            file,
+        }))
+    }
+}
+
+/// Why nothing was opened, of a folder or of a file.
+fn not_opened(error: Errno) -> NotOpened {
+    match error {
+        // A link to itself, or through the system's own, leads to nothing; nor is anything below a file.
+        Errno::NOENT | Errno::LOOP | Errno::NOTDIR => NotOpened::Absent,
+        error => NotOpened::Unreadable(why(error)),
+    }
+}
+
+/// Whether what is at `address` now is what `opened` is.
+fn is_at(root: &OwnedFd, address: &[u8], opened: &Stat) -> Result<bool, Errno> {
+    let there = rustix::fs::fstat(open_in(root, address, OFlags::PATH)?)?;
+    Ok((opened.st_dev, opened.st_ino) == (there.st_dev, there.st_ino))
+}
+
+struct Read {
+    root: Arc<OwnedFd>,
+    address: Vec<u8>,
+    file: OwnedFd,
+}
+
+impl Contents for Read {
+    fn state(&self) -> Result<State, String> {
+        rustix::fs::fstat(&self.file)
+            .map(|stat| state(&stat))
+            .map_err(why)
+    }
+
+    fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String> {
+        rustix::io::retry_on_intr(|| rustix::io::pread(&self.file, &mut *into, at)).map_err(why)
+    }
+
+    fn still_there(&self) -> bool {
+        rustix::fs::fstat(&self.file).is_ok_and(|mine| {
+            // One that was deleted, or that another has taken the place of, is nowhere else.
+            mine.st_nlink == 0 || is_at(&self.root, &self.address, &mine).unwrap_or(false)
+        })
     }
 }
 
@@ -119,10 +181,8 @@ impl Entries for Listed {
 impl Listed {
     fn is_there(&self) -> Result<bool, Errno> {
         let mine = rustix::fs::fstat(&self.folder)?;
-        let there = open_in(&self.root, &self.address, OFlags::PATH)?;
-        let there = rustix::fs::fstat(there)?;
         // The offered folder itself is held open, so it is at its address though it was deleted.
-        Ok(mine.st_nlink > 0 && (mine.st_dev, mine.st_ino) == (there.st_dev, there.st_ino))
+        Ok(mine.st_nlink > 0 && is_at(&self.root, &self.address, &mine)?)
     }
 
     /// What the link `name` in this folder leads to.
@@ -144,21 +204,23 @@ impl Listed {
 fn is(stat: &Stat) -> Is {
     match FileType::from_raw_mode(stat.st_mode) {
         FileType::Directory => Is::Folder,
-        FileType::RegularFile => {
-            let length = stat.st_size.cast_unsigned();
-            let changed = stat
-                .st_mtime
-                .saturating_mul(1_000_000_000)
-                .saturating_add(i64::try_from(stat.st_mtime_nsec).unwrap_or(0));
-            // The disk's own number for the file, which a move keeps.
-            let etag = [stat.st_ino, length, changed.cast_unsigned()];
-            Is::File {
-                length,
-                changed,
-                etag: etag.map(u64::to_le_bytes).concat(),
-            }
-        }
+        FileType::RegularFile => Is::File(state(stat)),
         _ => Is::Other,
+    }
+}
+
+fn state(stat: &Stat) -> State {
+    let length = stat.st_size.cast_unsigned();
+    let changed = stat
+        .st_mtime
+        .saturating_mul(1_000_000_000)
+        .saturating_add(i64::try_from(stat.st_mtime_nsec).unwrap_or(0));
+    // The disk's own number for the file, which a move keeps.
+    let etag = [stat.st_ino, length, changed.cast_unsigned()];
+    State {
+        length,
+        changed,
+        etag: etag.map(u64::to_le_bytes).concat(),
     }
 }
 

@@ -7,16 +7,17 @@ use std::fs;
 use contracts_behaviors::Contracted;
 use contracts_behaviors::testing::within;
 use portal_dropspot::testing::{Community, settings};
-use portal_files::{Address, Folder, NotListed};
+use portal_files::{Address, Folder, Name, NotListed, Saving, Want};
 use sharing::guest::Guest;
 use sharing::owner::Owner;
 use sharing::sharing as contract;
+use tokio::sync::Notify;
 
 /// More than are on their way at once, so that some are still to come when the connection is lost.
 const FILES: usize = 1000;
 
 #[tokio::test(start_paused = true)]
-async fn a_folder_is_listed_over_a_portal_and_goes_on_after_the_connection_was_lost() {
+async fn a_list_and_a_file_come_over_a_portal_and_go_on_after_the_connection_was_lost() {
     let disk = tempfile::tempdir().expect("a folder");
     for n in 0..FILES {
         fs::write(disk.path().join(n.to_string()), b"").expect("written");
@@ -48,6 +49,29 @@ async fn a_folder_is_listed_over_a_portal_and_goes_on_after_the_connection_was_l
     names.sort_by_key(|entry| &entry.name);
     names.dedup_by_key(|entry| &entry.name);
     assert_eq!((rest.len(), names.len()), (FILES - 10, FILES));
+
+    // And a file, which goes on too.
+    let photo = vec![7; 5_000_000];
+    fs::write(disk.path().join("photo"), &photo).expect("written");
+    let name = Name::new("photo").expect("a name");
+    let getting = guest
+        .taker
+        .get(&photos, &Address::offer().join(&name), Want::Whole, 1 << 30);
+    let getting = within(getting).await.expect("got");
+    let here = tempfile::tempdir().expect("a folder");
+    let (cut, side) = (Notify::new(), guest.running.side());
+    let mut saving = Saving::new(here.path(), name);
+    let half_way = |far| {
+        if far > 1_000_000 {
+            cut.notify_one();
+        }
+    };
+    let (saved, severed) = tokio::join!(within(saving.save(getting, half_way)), async {
+        cut.notified().await;
+        side.session().sever_tunnels().await
+    });
+    assert!(severed > 0);
+    assert!(fs::read(saved.expect("saved").path).expect("read") == photo);
 
     owner.stop();
     let after = within(guest.taker.list(&photos, &Address::offer())).await;

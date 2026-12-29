@@ -7,6 +7,7 @@ connect computers for their own reasons, such as [Portal Rescue](https://github.
 [`docs`](docs) says how to do each thing that the library can do:
 
 - [Look through a folder](docs/look-through-a-folder.md)
+- [Get a file](docs/get-a-file.md)
 
 [`design`](design) says what the library is to do, and is ahead of what it can:
 

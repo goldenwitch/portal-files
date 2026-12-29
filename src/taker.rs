@@ -10,13 +10,14 @@ use contracts_behaviors::{ConversationId, Refusal, Session};
 
 use crate::address::{Address, Name, shown};
 use crate::description::Description;
-use crate::files::{self, List, list};
+use crate::files::{self, List, get, list};
+use crate::getting::{Getting, NotGot, Want};
 
 /// The taker's bindings for one session, which the application passes with its own.
-pub type TakerBindings = files::taker::Bindings<()>;
+pub type TakerBindings = files::taker::Bindings<(), ()>;
 
 /// What running the taker's bindings gives [`Taker::new`].
-pub type TakerKinds<S> = files::taker::Kinds<S, ()>;
+pub type TakerKinds<S> = files::taker::Kinds<S, (), ()>;
 
 /// Uses what the other computer offers, in one session.
 pub struct Taker<S: Session>(TakerKinds<S>);
@@ -32,6 +33,7 @@ impl<S: Session> Taker<S> {
     #[must_use]
     pub fn bindings() -> TakerBindings {
         files::taker::Bindings {
+            get: get::Taker::new(),
             list: list::Taker::new(),
         }
     }
@@ -48,27 +50,54 @@ impl<S: Session> Taker<S> {
     /// # Errors
     ///
     /// It can't be asked for.
-    pub async fn list(
+    pub fn list(
         &self,
         offer: &Description,
         address: &Address,
-    ) -> Result<Listing<S>, NotListed> {
-        let asked = List {
+    ) -> impl Future<Output = Result<Listing<S>, NotListed>> + Send + use<S> {
+        let kinds = self.0.clone();
+        let asked = address.asked().map(|address| List {
             offer: offer.id,
-            address: address.asked().ok_or(NotListed::Absent)?,
-        };
-        let entries = self.0.list.open_awaited_when_room(asked, ()).await;
-        let entries = entries.map_err(|refusal| match refusal {
-            Refusal::SessionOver | Refusal::Closed => NotListed::Lost,
-            _ => NotListed::Fault,
-        })?;
-        Ok(Listing {
-            kinds: self.0.clone(),
-            id: entries.id(),
-            entries,
-            came: VecDeque::new(),
-            ended: None,
-        })
+            address,
+        });
+        async move {
+            let asked = asked.ok_or(NotListed::Absent)?;
+            let entries = kinds.list.open_awaited_when_room(asked, ()).await;
+            let entries = entries.map_err(|refusal| match refusal {
+                Refusal::SessionOver | Refusal::Closed => NotListed::Lost,
+                _ => NotListed::Fault,
+            })?;
+            Ok(Listing {
+                kinds,
+                id: entries.id(),
+                entries,
+                came: VecDeque::new(),
+                ended: None,
+            })
+        }
+    }
+
+    /// Gets the file at `address` in `offer`, as `want` says. Its contents come from [`Getting::next`], or go to a file of
+    /// this computer's with a [`Saving`](crate::Saving). Eight files can be got at once, and the next waits for one of them
+    /// to be done with.
+    ///
+    /// A file of more than `most` bytes isn't got, nor more than that of one whose length isn't known.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing comes.
+    pub fn get(
+        &self,
+        offer: &Description,
+        address: &Address,
+        want: Want,
+        most: u64,
+    ) -> impl Future<Output = Result<Getting<S>, NotGot>> + Send + use<S> {
+        let (kinds, offer, address) = (self.0.clone(), offer.id, address.asked());
+        async move {
+            let address = address.ok_or(NotGot::Absent)?;
+            Getting::open(kinds, offer, address, want, most).await
+        }
     }
 }
 
@@ -191,7 +220,7 @@ impl<S: Session> Drop for Listing<S> {
 }
 
 /// The time that is `nanoseconds` after the start of 1970, or before it; none if this system can't tell it.
-fn time(nanoseconds: i64) -> Option<SystemTime> {
+pub(crate) fn time(nanoseconds: i64) -> Option<SystemTime> {
     let away = Duration::from_nanos(nanoseconds.unsigned_abs());
     if nanoseconds.is_negative() {
         SystemTime::UNIX_EPOCH.checked_sub(away)
@@ -231,7 +260,7 @@ pub enum What {
 /// The giver's mark for a file as it was. A file whose contents have changed has another, as far as the giver can
 /// tell without reading it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Etag(Vec<u8>);
+pub struct Etag(pub(crate) Vec<u8>);
 
 /// Why a folder is not listed, or not all of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
