@@ -151,13 +151,24 @@ impl Reader {
             }
         }
         data.truncate(read);
+        if self.length.is_some_and(|length| length < read as u64) {
+            // It goes on past where it was said to end.
+            self.length = None;
+        }
         self.first = Some(data);
     }
 
     fn next(&mut self) -> get::Reading {
-        if !self.file.still_there() {
-            return get::Reading::Absent;
+        let next = self.read_next();
+        // Looked at after it was read, so that nothing that was written since it was moved is given.
+        if self.file.still_there() {
+            next
+        } else {
+            get::Reading::Absent
         }
+    }
+
+    fn read_next(&mut self) -> get::Reading {
         let piece = match self.first.take() {
             Some(data) if !data.is_empty() => Ok(data),
             _ => self.piece(),

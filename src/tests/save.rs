@@ -204,14 +204,14 @@ async fn one_that_isnt_wanted_any_more_can_be_deleted() {
     let mut saving = Saving::new(here.path(), name("a"));
     save(&it, &mut saving).await.expect_err("cut off");
     assert_eq!(names(here.path()), ["a.part"]);
-    saving.discard().expect("deleted");
+    saving.discard().await.expect("deleted");
     assert_eq!((names(here.path()).len(), saving.part()), (0, None));
     assert_eq!(saving.want(), Want::Whole);
-    saving.discard().expect("nothing to delete");
+    saving.discard().await.expect("nothing to delete");
     // Someone deleted it first.
     save(&it, &mut saving).await.expect_err("cut off");
     fs::remove_file(here.path().join("a.part")).expect("deleted");
-    saving.discard().expect("it is gone");
+    saving.discard().await.expect("it is gone");
     // What is dropped stays, for a person to find.
     save(&it, &mut saving).await.expect_err("cut off");
     drop(saving);
@@ -260,4 +260,120 @@ async fn a_name_that_this_computer_cant_have_is_another() {
         save(&it, &mut saving).await.expect("saved");
     }
     assert_eq!(names(here.path()).len(), 3);
+}
+
+/// `what`, given up after it was polled `times` times, if it isn't done by then.
+async fn at_most<T>(times: usize, what: impl Future<Output = T>) -> Option<T> {
+    let (mut what, mut left) = (std::pin::pin!(what), times);
+    std::future::poll_fn(|context| {
+        if left == 0 {
+            return std::task::Poll::Ready(None);
+        }
+        left -= 1;
+        what.as_mut().poll(context).map(Some)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn one_that_is_stopped_anywhere_goes_on_and_no_other_is_mixed_up_with_it() {
+    let it = setting(disk(bytes(150_000))).await;
+    let mut other = disk(vec![9; 150_000]);
+    other.time = 7;
+    let other = setting(other).await;
+    let (mut stopped, mut done) = (0, 0);
+    for times in 1..200 {
+        let here = tempfile::tempdir().expect("a folder");
+        let mut saving = Saving::new(here.path(), name("a"));
+        let getting = it.get(saving.want(), u64::MAX).await.expect("got");
+        let first = at_most(times, saving.save(getting, |_| {})).await;
+        if first.is_none() {
+            stopped += 1;
+            // Another, by the same name, takes whatever names are free, and is stopped too.
+            let mut second = Saving::new(here.path(), name("a"));
+            let getting = other.get(second.want(), u64::MAX).await.expect("got");
+            let _ = at_most(times % 7 + 1, second.save(getting, |_| {})).await;
+            let saved = save(&it, &mut saving).await.expect("saved");
+            assert!(
+                fs::read(&saved.path).expect("read") == bytes(150_000),
+                "{times}"
+            );
+            let saved = save(&other, &mut second).await.expect("saved");
+            assert!(
+                fs::read(&saved.path).expect("read") == [9; 150_000],
+                "{times}"
+            );
+            assert_eq!(names(here.path()), ["a", "a (2)"], "{times}");
+        } else {
+            done += 1;
+            assert_eq!(names(here.path()), ["a"]);
+        }
+    }
+    assert!(stopped > 5 && done > 5, "{stopped} stopped, {done} done");
+}
+
+#[tokio::test]
+async fn one_that_is_stopped_anywhere_can_be_deleted() {
+    let it = setting(disk(bytes(150_000))).await;
+    for times in 1..30 {
+        let here = tempfile::tempdir().expect("a folder");
+        let mut saving = Saving::new(here.path(), name("a"));
+        let getting = it.get(saving.want(), u64::MAX).await.expect("got");
+        let done = at_most(times, saving.save(getting, |_| {})).await;
+        saving.discard().await.expect("deleted");
+        // What was being made may be deleted a moment later. Whatever is there is whole.
+        let left = || {
+            let names = names(here.path());
+            names.is_empty() || names == ["a"]
+        };
+        for _ in 0..1000 {
+            if left() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(left(), "{times}: {:?}", names(here.path()));
+        if done.is_some() || !names(here.path()).is_empty() {
+            assert!(fs::read(here.path().join("a")).expect("read") == bytes(150_000));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_part_that_someone_deleted_isnt_said_to_be_saved_and_leaves_no_empty_file() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(disk(bytes(200_000))).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    let getting = it.get(saving.want(), u64::MAX).await.expect("got");
+    let part = here.path().join("a.part");
+    let delete = |far| {
+        if far == 65_536 {
+            fs::remove_file(&part).expect("deleted");
+        }
+    };
+    match within(saving.save(getting, delete)).await {
+        Err(NotSaved::Here(why)) => assert_eq!(why.kind(), ErrorKind::NotFound),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(names(here.path()), [""; 0]);
+    let saved = save(&it, &mut saving).await.expect("saved");
+    assert!(fs::read(saved.path).expect("read") == bytes(200_000));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_part_that_cant_be_deleted_isnt_forgotten() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(stops(20 << 20, 10)).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    save(&it, &mut saving).await.expect_err("cut off");
+    // A folder can't be deleted as a file is.
+    let part = here.path().join("a.part");
+    fs::rename(&part, here.path().join("moved")).expect("moved");
+    fs::create_dir(&part).expect("made");
+    for _ in 0..2 {
+        saving.discard().await.expect_err("it is a folder");
+        assert_eq!(saving.part(), Some(&*part));
+    }
+    fs::remove_dir(&part).expect("removed");
+    saving.discard().await.expect("it is gone");
 }

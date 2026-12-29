@@ -33,6 +33,8 @@ pub(super) struct Disk {
     /// The time it says that it was changed.
     pub time: i64,
     pub there: bool,
+    /// Another program moves it as it is read past here.
+    pub there_until: Option<u64>,
     /// How many bytes a read gives at most.
     pub most: usize,
 }
@@ -51,6 +53,7 @@ pub(super) fn disk(data: Vec<u8>) -> Disk {
         bad: Vec::new(),
         time: 1_000_000_000,
         there: true,
+        there_until: None,
         most: usize::MAX,
     }
 }
@@ -108,6 +111,11 @@ impl Contents for Made {
         let read = left.len().min(into.len()).min(disk.most);
         into[..read].copy_from_slice(&left[..read]);
         self.read.fetch_max((at + read) as u64, Ordering::SeqCst);
+        let there = disk
+            .there_until
+            .is_none_or(|until| (at + read) as u64 <= until);
+        drop(disk);
+        self.disk.lock().unwrap().there &= there;
         Ok(read)
     }
 
@@ -273,6 +281,9 @@ async fn a_file_whose_length_is_said_wrong_comes_to_its_end() {
         (0, 65_536, false),
         (0, 200_000, false),
         (0, 0, true),
+        (4096, 200_000, false),
+        (4096, 65_536, false),
+        (4096, 5000, true),
     ] {
         let mut it = disk(bytes(length));
         it.says = Some(says);
@@ -318,6 +329,16 @@ async fn a_file_that_changes_as_it_is_read_says_so() {
     let (came, ended, _) = change(|it| it.there = false).await;
     assert_eq!(ended, Err(NotGot::Absent));
     assert!(came < 1_000_000, "{came} came");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_read_of_a_file_as_it_is_moved_isnt_given() {
+    let mut it = disk(bytes(200_000));
+    it.there_until = Some(131_072);
+    let it = setting(it).await;
+    let mut getting = it.get(Want::Whole, NO_LIMIT).await.expect("got");
+    let (came, _, ended) = all(&mut getting).await;
+    assert_eq!((came.len(), ended), (131_072, Err(NotGot::Absent)));
 }
 
 #[tokio::test(start_paused = true)]

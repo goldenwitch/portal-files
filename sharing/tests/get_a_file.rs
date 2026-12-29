@@ -22,7 +22,7 @@ async fn get(
     offer: &Description,
     address: &Address,
 ) -> Result<Vec<u8>, NotGot> {
-    let getting = taker.get(offer, address, Want::Whole, 100 << 20);
+    let getting = taker.get(offer, address, Want::Whole, 1 << 18);
     let mut getting = within(getting).await?;
     let mut all = Vec::new();
     while let Some(piece) = within(getting.next()).await? {

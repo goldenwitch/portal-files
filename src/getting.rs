@@ -245,3 +245,35 @@ impl fmt::Display for NotGot {
 }
 
 impl std::error::Error for NotGot {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NotSaved;
+
+    #[test]
+    fn each_error_is_in_words_of_its_own() {
+        let each = [
+            NotGot::Unoffered,
+            NotGot::Absent,
+            NotGot::NotAFile,
+            NotGot::Unreadable("a bad sector".to_owned()),
+            NotGot::Same,
+            NotGot::Changed,
+            NotGot::TooLong,
+            NotGot::Lost,
+            NotGot::Fault,
+        ];
+        let mut said: Vec<_> = each.iter().map(ToString::to_string).collect();
+        assert_eq!(said[3], "it can't be read: a bad sector");
+        let saving = NotSaved::NotGot(NotGot::TooLong).to_string();
+        assert_eq!(saving, said[6]);
+        said.push(NotSaved::NotTheRest.to_string());
+        said.push(NotSaved::Here(std::io::ErrorKind::StorageFull.into()).to_string());
+        assert!(said.iter().all(|said| said.contains(' ')), "{said:?}");
+        let many = said.len();
+        said.sort();
+        said.dedup();
+        assert_eq!(said.len(), many);
+    }
+}

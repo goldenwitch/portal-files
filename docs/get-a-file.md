@@ -90,6 +90,8 @@ async fn go_on<S: Session>(
   sends nothing.
 - **What was passed over stays so.** Going on doesn't try the gaps again. To do that, the application gets the whole
   file with a new `Saving`.
+- **If this computer's disk didn't keep what was written,** as the system says at the end, the library deletes it, and the
+  `Saving` starts over.
 - **What came stays on the disk** as `beach.jpg.part` when a `Saving` is dropped, and a new one doesn't take it up.
   `discard` deletes it.
 

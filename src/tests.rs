@@ -430,14 +430,17 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
     next(&mut listing).await.expect("listed");
     let gone = first.description().clone();
     drop(first);
-    // What had been sent before still comes.
+    // What had been sent before still comes, and nothing that was only read.
+    let mut came = 0;
     let ended = loop {
         match next(&mut listing).await {
             Ok(entry) => assert!(entry.is_some()),
             Err(why) => break why,
         }
+        came += 1;
     };
     assert_eq!(ended, NotListed::Unoffered);
+    assert!(came <= 66, "{came} came");
     let again = names(&taker, &gone, &root).await;
     assert_eq!(again, (Vec::new(), Some(NotListed::Unoffered)));
     // The other offer of the same folder goes on, until the session doesn't.

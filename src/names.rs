@@ -40,10 +40,10 @@ fn on_unix(name: &[u8], nth: usize, end: &str) -> Vec<u8> {
     let number = number(nth);
     let room = LONGEST.saturating_sub(number.len() + end.len());
     // One whose extension fills it is cut as if it had none.
-    let extension = if extension.len() < room {
-        extension
+    let (stem, extension) = if extension.len() < room {
+        (stem, extension)
     } else {
-        b""
+        (name, &b""[..])
     };
     let stem = &stem[..stem.len().min(room - extension.len())];
     [stem, number.as_bytes(), extension, end.as_bytes()].concat()
@@ -76,10 +76,10 @@ fn on_windows(name: &[u8], nth: usize, end: &str) -> String {
     let units = |text: &str| text.encode_utf16().count();
     let number = number(nth);
     let room = LONGEST.saturating_sub(units(&number) + units(end));
-    let extension = if units(extension) < room {
-        extension
+    let (stem, extension) = if units(extension) < room {
+        (stem, extension)
     } else {
-        ""
+        (&*whole, "")
     };
     let mut left = room - units(extension);
     let fits = |c: &char| {
@@ -88,7 +88,12 @@ fn on_windows(name: &[u8], nth: usize, end: &str) -> String {
         fits
     };
     let stem: String = stem.chars().take_while(fits).collect();
-    format!("{stem}{number}{extension}{end}")
+    let name = format!("{stem}{number}{extension}{end}");
+    // Where it was cut can be after a dot or a space too.
+    match name.trim_end_matches(['.', ' ']) {
+        "" => "_".to_owned(),
+        name => name.to_owned(),
+    }
 }
 
 /// Whether Windows takes a name for one of its devices, whatever extension it has.
@@ -123,7 +128,18 @@ mod tests {
             (&long(255), 1, "", long(255)),
             (&long(255), 1, ".part", long(250) + ".part"),
             (&(long(251) + ".jpg"), 2, "", long(247) + " (2).jpg"),
-            (&format!("a.{}", long(253)), 2, "", "a (2)".to_owned()),
+            (
+                &format!("a.{}", long(254)),
+                2,
+                "",
+                format!("a.{} (2)", long(249)),
+            ),
+            (
+                &format!("..{}", long(254)),
+                1,
+                "",
+                format!("..{}", long(253)),
+            ),
         ] {
             let unix = on_unix(name.as_bytes(), nth, end);
             assert_eq!(String::from_utf8(unix).expect("text"), is);
@@ -152,6 +168,10 @@ mod tests {
         ] {
             assert_eq!(on_windows(name, 1, ""), is);
         }
+        // Cut after a space, and of nothing but spaces.
+        let cut = on_windows(format!("{} tail", "a".repeat(254)).as_bytes(), 1, "");
+        assert_eq!(cut, "a".repeat(254));
+        assert_eq!(on_windows(&[b' '; 300], 1, ""), "_");
         // Each of these is two of the units that Windows counts, and isn't cut in half.
         let waves = "🌊".repeat(200);
         let cut = on_windows(waves.as_bytes(), 1, "");
