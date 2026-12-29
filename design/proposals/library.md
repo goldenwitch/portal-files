@@ -30,15 +30,11 @@ vocabulary](../vocabulary.md).
 - **An offered folder is the root** for every address and link in it.
 - **An etag tells whether something is still as it was.** A get gives one with each file, and the taker sends it back to
   change only what it saw, to go on with a copy only of the same contents, or not to get again what it has.
-- **Changes are made in transactions.** The contract takes a set of operations in one request, and all of them are done
-  or none. One change by itself is a transaction of one, so there is one way to change anything.
-- **Each operation is paired with the one that takes it back:** putting a file with taking it out, deleting with putting
-  back, and replacing with swapping again. That pair is what reverses a transaction that fails part-way, and what undoes
-  and redoes one that was done.
-- **The journal decides whether a transaction was done.** It is, from the record that says so, and not before. One that
-  was cut off before that record is reversed.
-- **Forgetting can't be taken back,** so it is done after that record, and again until it has worked. What a change
-  replaced or deleted is moved aside, and erased once the change is forgotten.
+- **A change can be undone and redone.** What it replaced or deleted is moved aside, and erased once the change is
+  forgotten.
+- **A change and forgetting go together where the application asks for that,** as in deleting something for good. It is
+  one request, and one record in the journal says that both are done. So the journal never has one without the other.
+  The erasing comes after that record, and again until it has worked.
 - **An application attaches a journal and a keeper to a folder that it offers.** The journal records each change, and
   the keeper holds what was moved aside. Either can be the library's, in memory or in a folder on any computer, or the
   application's own. They only store and give back: the library makes every change and every check itself.
@@ -62,8 +58,8 @@ vocabulary](../vocabulary.md).
 - A journal or a keeper that fails, or never answers, MUST NOT lose a file, or keep the taker or a restart waiting
   without end.
 - A copy that isn't whole MUST be said not to be, with what is missing.
-- A transaction MUST NOT be left part-way: whatever stops it, all of it comes to be done or reversed. Where another
-  program is in the way of reversing it, the library MUST touch nothing of that program's, and MUST say what is left.
+- A request for a change and forgetting MUST come to be done whole or not at all, as the journal has it, whatever stops
+  it.
 
 ## What is built first
 
@@ -89,7 +85,6 @@ Reviews of an earlier draft found that these go wrong easily.
 - The journal and the keeper: one that did what it was asked and whose answer was lost; two folders that share a keeper;
   two programs with one journal; a deleted folder with files in it that are held for other changes; a change forgotten
   while it is being held.
-- Transactions: one that fails, or whose program stops, after each of its operations and while it is being reversed; two
-  operations in one on the same name; two transactions at once on the same names; one that is reversed after another
-  program took a name it needs.
+- A change and forgetting in one request: stopped before the record that says both are done, after it, and part-way
+  through the erasing.
 - Saving on Windows: `a:b` and `a?b`; `Makefile` and `makefile`; `CON`; a junction.
