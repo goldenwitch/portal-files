@@ -13,7 +13,7 @@ when, they appear in all capitals, as shown here. The other words with a meaning
 
 ## Decided
 
-- **Both sides are the same.** Each offers files and folders, by number, and uses what the other offers. The contract is for
+- **Both sides are the same.** Each offers files and folders, and uses what the other offers. The contract is for
   one direction, and an application includes it twice, once for each.
 - **The verbs are get, put and delete,** as Rescue's are. A get of a folder gives what is in it. An offer says which of
   them it allows.

@@ -3,7 +3,7 @@
 
 - **Application**: the program that uses Portal Files, with a part on each of the two computers.
 - **Other computer**: in a journey, the one that the person isn't using.
-- **Offer**: a file or a folder that one computer lets the other use, known by a number. It says whether files can be
+- **Offer**: a file or a folder that one computer lets the other use. It says whether files can be
   got from it, put in it and deleted from it, and whether changes to it can be forgotten.
 - **Giver** and **taker**: the side that made an offer, and the side that uses it. Each side is the giver of its own offers
   and the taker of the other's.
