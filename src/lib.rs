@@ -1,2 +1,25 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! Use the files on another computer.
+//! Use the files on another computer. `design/how-it-works.md` says how the library works, and `docs` how an
+//! application puts it to work, a walkthrough at a time.
+//!
+//! The computer that offers its files runs a [`Giver`], and the one that uses them a [`Taker`]. An application
+//! runs one of each for every session, so that either computer can make offers.
+
+mod address;
+mod description;
+mod giver;
+#[cfg(target_os = "linux")]
+mod linux;
+mod taker;
+#[cfg(test)]
+mod tests;
+// There is a folder to offer on Linux alone.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod tree;
+
+pub use address::{Address, Name, NotAName};
+pub use description::{Description, NotADescription};
+pub use giver::{Folder, Giver, GiverBindings, Offer};
+pub use taker::{Entry, Etag, Listing, NotListed, Page, Taker, TakerBindings, TakerKinds, What};
+
+contracts_behaviors::include_contract!(files);

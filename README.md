@@ -1,14 +1,18 @@
 # Portal Files
 
-Use the files on another computer: copy them either way, replace them, delete them, and undo it. The two
-computers connect through [Portal](https://github.com/goldenwitch/portal), so the other one needs no public address.
+A library for using the files that are on another computer. The two connect through
+[Portal](https://github.com/goldenwitch/portal), so the other one needs no public address. It is made for applications that
+connect computers for their own reasons, such as [Portal Rescue](https://github.com/goldenwitch/portal-rescue).
 
-Portal Files is a library, for applications that connect two computers.
-[Portal Rescue](https://github.com/goldenwitch/portal-rescue) is one.
+[`docs`](docs) says how to do each thing that the library can do:
+
+- [Look through a folder](docs/look-through-a-folder.md)
+
+[`design`](design) says what the library is to do, and is ahead of what it can:
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
 - [How it works](design/how-it-works.md): offers, addresses, changes and their outcomes, and the rules.
-- [Walkthroughs](design/walkthroughs.md): what happens, step by step, in each thing that a person does.
+- [Walkthroughs](design/walkthroughs.md): what happens, step by step, in each thing that isn't in `docs` yet.
 - [Vocabulary](design/vocabulary.md)
 
 ## Develop it
@@ -17,12 +21,14 @@ You need the current stable Rust.
 
 ```sh
 cargo fmt --all -- --check
-cargo test --all-targets
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace --all-targets
+cargo test --workspace --doc
+cargo clippy --workspace --all-targets -- -D warnings
 ci/spdx.sh
 ```
 
-CI runs these on Linux and Windows.
+CI runs these on Linux and Windows. For the lines that a pull request changes, it also runs
+[cargo-mutants](https://mutants.rs), which breaks the library in small ways, each of which has to make a test fail.
 
 ## Licensing
 

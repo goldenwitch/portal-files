@@ -7,7 +7,7 @@ it works](how-it-works.md) has the rules that they follow, and [the vocabulary](
 Unless a walkthrough says otherwise, the person uses the **taker's** computer, and the files are on the **giver's**. On
 both, the application is what the person sees, and the library is what it calls.
 
-- **Get:** [look through a folder](#look-through-a-folder), [get a file](#get-a-file), [get a folder](#get-a-folder)
+- **Get:** [look through a folder](../docs/look-through-a-folder.md), [get a file](#get-a-file), [get a folder](#get-a-folder)
 - **Put:** [put a new file](#put-a-new-file), [replace a file](#replace-a-file), [edit a file](#edit-a-file), [make a
   folder](#make-a-folder), [put a folder](#put-a-folder)
 - **Move:** [move or rename](#move-or-rename)
@@ -40,15 +40,6 @@ both, the application is what the person sees, and the library is what it calls.
   beforehand that it can't be undone. If the program stops part-way through a list, nothing says what is left to
   reverse, and what was taken out stays aside. An application whose folder has no journal, or one that doesn't outlast
   the program, does best to send lists of one.
-
-## Look through a folder
-
-1. The person opens a folder that was offered. The application gets it without what is in the files.
-2. The giver sends each entry: its name, what it is, and for a file its length, when it was last changed, and its etag.
-3. The application shows them as they come. For a folder in it, the person opens that, and this starts again there.
-
-- **An entry can't be read:** the giver says which, and goes on.
-- **A link leads outside the folder:** it is shown as a link that can't be opened.
 
 ## Get a file
 

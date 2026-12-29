@@ -1,0 +1,30 @@
+[package]
+name = "sharing"
+version = "0.1.0"
+edition = "2024"
+license = "BUSL-1.1"
+repository = "https://github.com/goldenwitch/portal-files"
+publish = false
+description = "An application small enough to read, on which the walkthroughs are tested."
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+
+[dependencies]
+contracts-behaviors = { git = "https://github.com/goldenwitch/portal-contracts", branch = "main" }
+portal-files = { path = ".." }
+
+[build-dependencies]
+contracts-build = { git = "https://github.com/goldenwitch/portal-contracts", branch = "main" }
+
+[dev-dependencies]
+contracts-behaviors = { git = "https://github.com/goldenwitch/portal-contracts", branch = "main", features = ["testing"] }
+contracts-portal = { git = "https://github.com/goldenwitch/portal-contracts", branch = "main" }
+portal = { git = "https://github.com/goldenwitch/portal", branch = "main", features = ["testing"] }
+portal-dropspot = { git = "https://github.com/goldenwitch/portal", branch = "main", features = ["testing"] }
+rustix = { version = "1", features = ["fs"] }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "sync", "test-util", "time"] }
