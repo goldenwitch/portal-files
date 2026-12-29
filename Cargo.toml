@@ -35,3 +35,8 @@ contracts-build = { git = "https://github.com/goldenwitch/portal-contracts", bra
 contracts-behaviors = { git = "https://github.com/goldenwitch/portal-contracts", branch = "main", features = ["testing"] }
 contracts-portal = { git = "https://github.com/goldenwitch/portal-contracts", branch = "main" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "test-util", "time"] }
+
+# Mutation testing builds the tests once for each mutant (ci/mutants.sh): without debug information, each links less.
+[profile.mutants]
+inherits = "test"
+debug = "none"
