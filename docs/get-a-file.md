@@ -95,6 +95,65 @@ async fn go_on<S: Session>(
 - **What came stays on the disk** as `beach.jpg.part` when a `Saving` is dropped, and a new one doesn't take it up.
   `discard` deletes it.
 
+## Go on after the application has restarted
+
+`Saving::keep` gives bytes to store, and `Saving::from_bytes` makes them a `Saving` again. The application chooses where
+they are stored, and how often. Here that is each minute, and as the person closes it:
+
+```rust
+use std::path::Path;
+use std::time::Duration;
+
+use contracts_behaviors::Session;
+use portal_files::{Address, Description, NotSaved, Saved, Saving, Taker};
+
+async fn save_and_keep<S: Session>(
+    taker: &Taker<S>,
+    offer: &Description,
+    address: &Address,
+    saving: &mut Saving,
+    store: &Path,
+    closing: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<Option<Saved>, NotSaved> {
+    loop {
+        let getting = taker.get(offer, address, saving.want(), 1 << 40).await;
+        let getting = getting.map_err(NotSaved::NotGot)?;
+        let closes = tokio::select! {
+            saved = saving.save(getting, |_| {}) => {
+                let saved = saved?;
+                let _ = std::fs::remove_file(store);
+                return Ok(Some(saved));
+            }
+            () = tokio::time::sleep(Duration::from_secs(60)) => false,
+            _ = closing.wait_for(|closing| *closing) => true,
+        };
+        std::fs::write(store, saving.keep().await?)?;
+        if closes {
+            return Ok(None);
+        }
+    }
+}
+
+/// Takes it up when the application has started again, if there is one.
+async fn stored(store: &Path) -> std::io::Result<Saving> {
+    Saving::from_bytes(&std::fs::read(store)?).await
+}
+```
+
+- **A `Saving` can't be kept while it saves,** so the application stops it, as above, and asks for the rest.
+- **It goes on from where it was kept.** What came after that is got again, so an application that is killed loses at
+  most what came since. The library has the disk keep what came before it gives the bytes, so that a power cut doesn't
+  lose it.
+- **If `beach.jpg.part` is there no more, or doesn't end as it did,** the `Saving` starts over: `want` asks for the whole
+  file, and `part` is none. What is there now is left alone.
+- **If the file had its name already as it was kept,** `save` says where it is, once it is given the rest, which is
+  nothing.
+- **Once the file is saved, or isn't wanted, the application deletes the bytes.** Taken up after that, they get the file
+  a second time.
+- **They are for the same computer,** and name the file and its folder. They don't say which offer or address it comes
+  from, so the application stores that with them. Bytes that `keep` didn't give, or that another version of the library
+  gave and this one can't read, are an error of the kind `InvalidData`.
+
 ## Without saving it
 
 `Getting::next` gives the pieces themselves, for an application that shows a file or sends it on. Each is `Data`, or a
