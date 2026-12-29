@@ -20,7 +20,10 @@
 - **Copy**: the work of sending one file or one folder from either computer to the other. It lasts until all of it has
   arrived or it ends early. What arrives is a file or a folder, and not "a copy".
 - **Gap**: a part of a file that couldn't be read, known by where it is and how long.
-- **Change**: a file put, a folder made, or something deleted, in an offered folder.
+- **Operation**: one thing done in an offered folder: a file put or replaced, a folder made, something deleted, put back
+  or forgotten.
+- **Transaction**: a set of operations of which all are done or none.
+- **Change**: a transaction that was done, as the journal has it.
 - **Journal**: the record of the changes that were made in an offered folder, in order.
 - **Keeper**: what holds the files that changes replaced or deleted, where they don't stay beside their places. The
   journal says what it holds.

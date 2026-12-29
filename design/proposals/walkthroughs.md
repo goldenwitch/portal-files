@@ -47,20 +47,41 @@ what the person sees, and the library is what it calls.
 
 ## Delete for good
 
-The person wants the space now, or wants nothing of it to be left. The application does this with two things that the
-library gives it: a delete, and forgetting.
+The person wants the space now, or wants nothing of it to be left.
 
-1. The person chooses *delete for good*. The application shows what will go, and that it can't be undone.
-2. They say yes. The application deletes the folder, as above.
-3. It forgets that change. If it wants the older contents of files in that folder gone too, it asks the library what is
-   held for them, and forgets those.
-4. The giver records what is forgotten, stops giving the folder to the keeper if it had begun, and erases what was held.
+1. The person chooses *delete for good*. The application shows what will go, and that it can't be undone. If it wants
+   the older contents of files in that folder gone too, it asks the library what is held for them.
+2. They say yes. The application asks for one transaction: delete the folder, forget that, and forget the older contents
+   that it chose.
+3. The giver checks that the offer allows all of it, records what it is about to do, and moves the folder aside.
+4. It records that the transaction is done, and answers.
+5. It erases the folder and the rest, beside their places or in the keeper, and records that.
 
-- **Something stops between 2 and 3:** the folder is still held, and the journal says so. The application sees that when
-  it next looks, and forgets it then.
-- **The keeper can't be reached:** the journal says that it still has to erase. The giver does so when the keeper is
-  back, and the application can say meanwhile that something is left.
-- **The offer doesn't let the taker forget:** the taker's application can delete and not forget, and says so at step 1.
+- **Something stops before 4:** the folder is put back, and nothing is forgotten.
+- **Something stops after 4, or the keeper can't be reached:** the journal says what is still to be erased. The giver
+  goes on until it is, and the application can say meanwhile that something is left.
+- **The offer doesn't let the taker forget:** none of it is done, and the application says so at step 1.
+
+## Change several files together
+
+A program's settings are in three files that have to match.
+
+1. The person changes them on their computer, and chooses to send them. The application asks for one transaction:
+   replace each of the three, each with the etag of the one that it saw.
+2. The giver gets all three, and writes each beside its place. Until it has them all, nothing that people see has
+   changed.
+3. It records what it is about to do, and swaps them one after another, looking each time at what it took out.
+4. It records that the transaction is done, and answers. The person sees one change, and undoing it brings all three
+   back.
+
+- **One of them was changed by someone else:** the giver swaps back those that it had done, and says which one it was.
+  None is replaced.
+- **Something stops between two swaps:** when the giver starts again, it finds no record that the transaction is done,
+  and swaps them back.
+- **Another program reads the files during step 3:** it can see some new and some old, since a file system can't swap
+  three at once.
+- **Another program takes a name while the giver swaps back:** that file is left alone. The person is told which of
+  theirs is still aside, and can put it back at another place.
 
 ## Undo a delete
 
