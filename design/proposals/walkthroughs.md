@@ -47,22 +47,20 @@ what the person sees, and the library is what it calls.
 
 ## Delete for good
 
-The person wants the space now, or wants nothing of it to be left.
+The person wants the space now, or wants nothing of it to be left. The application does this with two things that the
+library gives it: a delete, and forgetting.
 
 1. The person chooses *delete for good*. The application shows what will go, and that it can't be undone.
-2. They say yes, and the application asks for the delete with nothing held for it.
-3. The giver checks that the offer allows both deleting and forgetting, and moves the folder aside as in any delete. It
-   is not given to the keeper.
-4. The giver records in the journal that the delete is done and forgotten, with each earlier change to what was in the
-   folder. Then it answers, and the person sees that the folder has gone.
-5. It erases the folder, and what was held for those earlier changes, beside their places or in the keeper. The
-   application can show how far that has got, and that the space is free once it is done.
+2. They say yes. The application deletes the folder, as above.
+3. It forgets that change. If it wants the older contents of files in that folder gone too, it asks the library what is
+   held for them, and forgets those.
+4. The giver records what is forgotten, stops giving the folder to the keeper if it had begun, and erases what was held.
 
-- **The keeper can't be reached:** the folder on the disk is erased. The giver goes on asking the keeper to erase the
-  earlier changes, and the application can say that they are still there.
-- **The program stops part-way:** when it starts again with a journal that lasts, it erases the rest.
-- **What stays:** the journal still says that something by that name was deleted. A file that is erased can sometimes be
-  read back from the disk by special tools.
+- **Something stops between 2 and 3:** the folder is still held, and the journal says so. The application sees that when
+  it next looks, and forgets it then.
+- **The keeper can't be reached:** the journal says that it still has to erase. The giver does so when the keeper is
+  back, and the application can say meanwhile that something is left.
+- **The offer doesn't let the taker forget:** the taker's application can delete and not forget, and says so at step 1.
 
 ## Undo a delete
 
@@ -74,7 +72,8 @@ The person wants the space now, or wants nothing of it to be left.
    done.
 5. The person sees the folder again, and can redo the delete.
 
-- **Something else has that name now:** neither is touched. The person is told, and can move the new one away first.
+- **Something else has that name now:** neither is touched. The application can ask the person for another place, and
+  the folder is put back there.
 - **The folder that it was in has gone too:** the person is told. If that was deleted here, undoing that comes first.
 - **The keeper can't give it back:** nothing is changed, and the person is told. They can try again.
 
@@ -87,6 +86,21 @@ The person wants the space now, or wants nothing of it to be left.
 - **The offer doesn't let the taker forget:** the application doesn't show this. The giver's own application can still
   do it.
 - **The program stops part-way:** when it starts again, it erases the rest.
+
+## Look after what is held
+
+1. The application asks the library what is held for a folder that it offers. The journal answers, whether or not the
+   keeper can be reached.
+2. It forgets what it no longer wants, by its own rule: what is older than a month, all but the last few, or what takes
+   most space. The person needn't be asked, if the application says how it does this.
+3. Now and then, or when something seems wrong, it has the library check the keeper against the journal.
+4. The library erases what the keeper has and the journal doesn't. It records as lost what the journal has and the
+   keeper doesn't.
+
+- **Someone emptied the keeper by other means:** the check finds that, and the changes are shown as ones that can't be
+  undone. An undo before the check finds it for that one change.
+- **Several folders share a keeper:** each journal answers for its own. The check erases only what was held for this
+  one.
 
 ## Put a new file
 
@@ -148,8 +162,9 @@ The person wants the space now, or wants nothing of it to be left.
 1. The person asks for a restart. The application lists what is being copied, and says that it will be cut off.
 2. They say yes. The giver ends each get, and takes nothing new. A change that has been recorded is finished, and a put
    that isn't yet on the disk goes on, unless the application stops it.
-3. If the journal doesn't outlast the program, nothing can be undone after this, so the application says so before step
-   2, and what was held is erased.
+3. If the journal doesn't outlast the program, nothing can be undone after this. Before step 2, the application sees
+   what is held, and decides with the person whether to put it back, forget it, or leave it on the disk. What it leaves
+   is under the giver's own names, and the library gives those to the application.
 4. The computer restarts.
 
 - **The keeper is still being given something:** the giver stops that, and starts it again when the journal is next
