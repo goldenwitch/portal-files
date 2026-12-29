@@ -23,8 +23,9 @@ vocabulary](../vocabulary.md).
   - how long the contents are, when they were last changed and their etag, where those are known
   - whether a get that was cut off can go on from where it stopped
 - **A description is what was so when it was made.** The giver checks each request against the offer as it is then.
-- **The verbs are get, put and delete,** as Rescue's are. A get of a folder gives what is in it. An offer says which of
-  them it allows.
+- **The verbs are get, put, move and delete.** A get of a folder gives what is in it. A move is within one offer, and
+  gives a file or a folder another name, another folder, or both. An offer says whether it allows getting, putting and
+  deleting, and a move needs the last two.
 - **An address is an offer and the names below it,** the same whatever system either computer runs. The library has its
   own model of files, and turns it into a system's form only where a file is read or written.
 - **An offered folder is the root** for every address and link in it.
@@ -79,9 +80,9 @@ Reviews of an earlier draft found that these go wrong easily.
 - Getting: a link, `..`, `/proc` or a folder swapped for a link in mid-request that leads outside; a file that changes,
   or becomes shorter, as it is read; a file in `/proc` or `/sys`, whose length is wrong; a disk that stops answering
   part-way; a name that isn't text; entries that a hostile giver puts outside their folder.
-- Changing: another program saving to the same name between any two steps; two puts to one name; a link already at the
-  name; a program that stops at any step, of an undo as well as of a change; a file system with no swap, or whose file
-  numbers don't last.
+- Changing: another program saving to the same name between any two steps; two puts to one name; a move of a folder into
+  itself, onto a name that differs only in case, or to another file system; a link already at the name; a program that
+  stops at any step, of an undo as well as of a change; a file system with no swap, or whose file numbers don't last.
 - The journal and the keeper: one that did what it was asked and whose answer was lost; two folders that share a keeper;
   two programs with one journal; a deleted folder with files in it that are held for other changes; a change forgotten
   while it is being held.

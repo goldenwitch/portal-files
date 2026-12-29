@@ -10,6 +10,7 @@ what the person sees, and the library is what it calls.
 - **Get:** [look through a folder](#look-through-a-folder), [get a file](#get-a-file), [get a folder](#get-a-folder)
 - **Put:** [put a new file](#put-a-new-file), [replace a file](#replace-a-file), [edit a file](#edit-a-file), [make a
   folder](#make-a-folder), [put a folder](#put-a-folder)
+- **Move:** [move or rename](#move-or-rename)
 - **Delete:** [delete a file or a folder](#delete-a-file-or-a-folder), [delete for good](#delete-for-good)
 - **Take back:** [undo and redo](#undo-and-redo), [look after what is held](#look-after-what-is-held)
 - **Around them:** [let someone use a folder](#let-someone-use-a-folder-and-take-it-back), [restart the giver's
@@ -122,6 +123,25 @@ what the person sees, and the library is what it calls.
 - **Something in it can't be read, or can't be written there:** nothing is put. The application is told what it was, and
   can leave that out and ask again.
 
+## Move or rename
+
+1. The person gives a file or a folder another name, or moves it to another folder in the same offer. The application
+   asks for one move, with the etag if it is a file.
+2. The giver ends each put under way in a folder that is moved, as for a delete.
+3. It moves it in one step that fails if the new name is taken. That takes as long for a large folder as for a small
+   file, and nothing goes between the computers.
+4. The person sees it at its new place. Nothing is held, since nothing was lost.
+
+- **The new name is taken:** nothing is moved. The application shows what is there, and asks for another name, or
+  deletes that first.
+- **The file changed after the person looked:** it stays where it was, and the application shows it again and asks.
+- **The new place is on another file system,** such as another disk that is mounted in the folder: it can't be done in
+  one step, so the giver says so and moves nothing. The application can get it, put it there and delete the first, once
+  the person knows that it takes as long as a copy.
+- **The new place is in another offer:** the same.
+- **A link in the folder led to something outside it:** it can lead elsewhere from the new place, since the link itself
+  isn't changed.
+
 ## Delete a file or a folder
 
 1. The person chooses it, and *delete*. For a folder, the application gets what is in it, as far down as it wants to
@@ -164,6 +184,7 @@ The person wants the space now, or wants nothing of it to be left.
 
    - a file or a folder that was put, or a folder made, is taken out, and held
    - a file that was replaced is swapped with the old one, and the new one is held
+   - what was moved is moved back
    - what was deleted is put back
 
 3. The person sees it as it was, and can redo the change, which is the same the other way.
@@ -171,7 +192,8 @@ The person wants the space now, or wants nothing of it to be left.
 - **What the change left has been changed since:** nothing is touched. The application shows what is there now. The
   person can undo the later change first, or have what is held put back at another place.
 - **Something else has the name of what was deleted:** neither is touched. It can be put back at another place.
-- **The folder that it was in has gone:** the person is told. If that was deleted here, undoing that comes first.
+- **The folder that it was in has gone, or is somewhere else now:** the person is told. If that was deleted or moved
+  here, undoing that comes first.
 - **A keeper has it:** the giver gets it back first, beside its place, which can take long. The person can see how far
   that has got.
 - **The keeper can't give it back:** nothing is changed, and the person can try again.
