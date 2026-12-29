@@ -428,6 +428,8 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
         .await
         .expect("asked");
     next(&mut listing).await.expect("listed");
+    // More is read by then than can be sent.
+    idle().await;
     let gone = first.description().clone();
     drop(first);
     // What had been sent before still comes, and nothing that was only read.

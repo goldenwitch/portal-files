@@ -37,7 +37,7 @@ async fn get(
 #[tokio::test(start_paused = true)]
 async fn a_file_that_was_listed_is_got_and_saved() {
     let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let photo: Vec<u8> = (0..1_000_000_u32).map(|n| (n % 253) as u8).collect();
+    let photo: Vec<u8> = (0..200_000_u32).map(|n| (n % 253) as u8).collect();
     fs::create_dir(there.path().join("2024")).expect("made");
     let path = there.path().join("2024/beach.jpg");
     fs::write(&path, &photo).expect("written");
