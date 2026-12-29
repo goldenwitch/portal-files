@@ -7,6 +7,7 @@ Portal Files is a library, for applications that copy files between two computer
 [Portal Rescue](https://github.com/goldenwitch/portal-rescue) is the one it is made for.
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
+- [Vocabulary](design/vocabulary.md)
 
 ## Develop it
 
