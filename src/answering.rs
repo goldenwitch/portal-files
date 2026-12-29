@@ -439,7 +439,7 @@ impl Walk {
         }
         let most = usize::try_from(self.bytes).unwrap_or(DATA).min(DATA);
         let data: Vec<_> = self.data.drain(..most.min(self.data.len())).collect();
-        self.bytes -= data.len() as u64;
+        self.bytes = self.bytes.saturating_sub(data.len() as u64);
         Some(files::Data { data }.into())
     }
 
