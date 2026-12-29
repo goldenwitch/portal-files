@@ -4,7 +4,7 @@ Use the files on another computer: copy them either way, replace them, delete th
 computers connect through [Portal](https://github.com/goldenwitch/portal), so the other one needs no public address.
 
 Portal Files is a library, for applications that connect two computers.
-[Portal Rescue](https://github.com/goldenwitch/portal-rescue) is the first.
+[Portal Rescue](https://github.com/goldenwitch/portal-rescue) is one.
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
 - [Vocabulary](design/vocabulary.md)
@@ -15,6 +15,7 @@ Portal Files is a library, for applications that connect two computers.
 You need the current stable Rust.
 
 ```sh
+cargo fmt --all -- --check
 cargo test --all-targets
 cargo clippy --all-targets -- -D warnings
 ci/spdx.sh

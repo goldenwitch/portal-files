@@ -19,35 +19,71 @@ vocabulary](../vocabulary.md).
   each offer to send, which is the same type for a folder, a file, a disk or a download. From it, the other side can
   show the offer to a person, use it, and tell without asking for anything more:
   - what it is called, and whether it is a folder or the contents of one file
-  - which verbs it allows, and whether a change to it can be undone
+  - what it allows, and whether a change to it can be undone
   - how long the contents are, when they were last changed and their etag, where those are known
   - whether a get that was cut off can go on from where it stopped
 - **A description is what was so when it was made.** The giver checks each request against the offer as it is then.
-- **The verbs are get, put, move and delete.** A get of a folder gives what is in it. A move gives a file or a folder
-  another name, another folder, or both. It can go from one of a giver's offers to another, where both have the same
-  journal. An offer says whether it allows getting, putting and deleting, and a move needs the last two.
+- **The verbs are get, put, move, delete, undo and forget.** A get of a folder gives what is in it. A put can replace a
+  file, and can make a folder. A move gives a file or a folder another name, another folder, or both. It can go from one
+  of a giver's offers to another, where both have the same journal.
+- **An offer allows each of getting, putting, deleting, undoing and forgetting, or doesn't.** To replace or to move
+  needs both putting and deleting. Undoing lets the taker see the changes in the offer and undo any of them. Without it,
+  the taker can still ask what came of its own requests, each of which it gives a name. The giver's own application can
+  do all of it.
 - **An address is an offer and the names below it,** the same whatever system either computer runs. The library has its
   own model of files, and turns it into a system's form only where a file is read or written.
 - **An offered folder is the root** for every address and link in it.
-- **An etag tells whether something is still as it was.** A get gives one with each file, and the taker sends it back to
-  change only what it saw, to go on with a copy only of the same contents, or not to get again what it has.
-- **A change can be undone and redone.** What it replaced or deleted is moved aside, and erased once the change is
-  forgotten.
+- **An etag tells whether a file is still as it was,** as far as the giver can tell without reading it. A move doesn't
+  change it. A get gives one with each file, and the taker sends it back to change only what it saw, to go on with a
+  copy only of the same contents, or not to get again what it has.
+
+### Changes
+
 - **A request for a change is a list of operations, and all of them are done or none.** One operation is a list of one,
   so there is one way to change anything. An application that wants each to be done or not by itself sends a request for
   each.
-- **The operations are done in the order of the list,** each on what the ones before it left. What a list needs from the
-  taker comes first, so nothing is changed if that doesn't all come.
-- **A list is one change.** One record in the journal says that all of it is done, and one undo takes all of it back.
-  Until that record, it is reversed if anything stops it. So everything in a list has the same journal.
-- **What can't be reversed comes after that record,** which is erasing. A list can have forgetting in it, of what the
-  list itself replaces or deletes, or of what an earlier change did. The erasing is tried again until it has worked.
+- **The operations are done in the order of the list,** each on what the ones before it left. What a list puts comes
+  first, and waits on the disk that it is for, outside everything that the list changes. Etags are of the files as they
+  were before the list.
+- **Changes in one journal are made one at a time,** once what they put has come.
+- **One record in the journal says that a list is done.** Without that record it is reversed, in the opposite order, if
+  anything stops it, even after its last operation. So everything in a list has the same journal.
+- **What a change replaces or deletes is held,** so that the change can be undone. An undo is a change like any other:
+  it reverses a whole list, and can be undone itself, which redoes the first.
+- **Forgetting a change erases what was held for it,** and then it can't be undone. A list can forget what it does
+  itself, or what earlier changes did. Since that can't be reversed, the erasing comes after the record, and is tried
+  again until it has worked.
+- **Where the file system can't swap two files in one step,** the giver takes the old one aside and then puts the new
+  one in its place.
+
+### Outcomes
+
+Every request for a change comes to one of these, and the journal has it, if there is one:
+
+- **Done:** all of the list.
+- **Not done:** none of it. The outcome says which operation couldn't be done, and why.
+- **Not known yet:** the giver doesn't know whether its record is in the journal. It does no more, and reverses nothing,
+  until the journal can tell.
+
+**Done and not done can each have a remainder.** That is what the giver took from its place and couldn't put where it
+belongs, because another program had taken the name meanwhile. A remainder is part of the outcome, and not a failure of
+its own:
+
+- The outcome lists each thing in it, with the address that it is from and why it couldn't go there.
+- It is held like anything else, for as long as the application likes. It can be put back at its address once that is
+  free, put at another, or forgotten.
+- The library touches nothing of the other program's to avoid one.
+
+### The journal and the keeper
+
 - **An application attaches a journal and a keeper to a folder that it offers.** The journal records each change, and
-  the keeper holds what was moved aside. Either can be the library's, in memory or in a folder on any computer, or the
-  application's own. They only store and give back: the library makes every change and every check itself. Several
-  folders can have the same journal.
-- **The journal is the truth about what is held.** What a keeper has and the journal doesn't is a leftover, to be
-  erased. What the journal has and the keeper doesn't is lost, and the journal comes to say so.
+  the keeper takes what is held off the disk it was on. Without a keeper, it stays aside there. Either can be the
+  library's, in memory or in a folder on any computer, or the application's own. They only store and give back: the
+  library makes every change and every check itself. Several folders can have the same journal.
+- **The journal is the truth about what is held.** Each thing that a keeper has says which journal it is for. What it
+  has for a journal that doesn't list it is a leftover, to be erased. What the journal lists and the keeper doesn't have
+  is lost, and the journal comes to say so. What a keeper has for another journal, or for one that can't be read, is
+  left alone.
 - **The application manages what is held, through the library.** It can list it, with what each thing is, how large, and
   whether the keeper has it yet; put one back, at its own place or another; forget one or many; and check the keeper
   against the journal. Each of these goes into the journal. An application doesn't change what a journal or a keeper has
@@ -55,19 +91,22 @@ vocabulary](../vocabulary.md).
 - **What to hold, for how long, and when to ask the person are the application's to decide.** The library forgets
   nothing unless it is told to.
 
-## What any version of it is held to
+## What any version of it must do
 
 - A giver MUST NOT give, change or delete anything outside an offered folder, whatever links are in it and whatever
-  another program does meanwhile.
-- A giver MUST NOT erase anything that a change took out before the change is forgotten, or anything that it took out by
-  mistake.
-- A file MUST NOT be at its place with only part of its contents.
+  another program does meanwhile. A get MUST NOT change anything.
+- A giver MUST NOT erase what it took from its place until that is forgotten or a keeper has it. Before it erases what a
+  keeper has, it MUST check that it is still what the keeper was given. With no journal, it erases that once the change
+  is made.
+- What is aside MUST NOT be listed in a folder, and no address leads to it. Deleting a folder for good MUST NOT erase
+  what is held in it for a change that isn't forgotten.
+- A put file MUST NOT be at its place with only part of its contents. One that was got has all of them, or the
+  application is told of each gap.
+- A list MUST come to be done or not done, whatever stops it, where the journal outlasts what stopped it. Whatever it
+  couldn't put back MUST be in the remainder.
 - A taker MUST NOT be able to forget a change unless the offer allows it, by any means.
 - A journal or a keeper that fails, or never answers, MUST NOT lose a file, or keep the taker or a restart waiting
   without end.
-- A copy that isn't whole MUST be said not to be, with what is missing.
-- A list of operations MUST come to be done whole or not at all, whatever stops it. Where another program is in the way
-  of reversing it, the library MUST touch nothing of that program's, and MUST say what is left aside.
 
 ## What is built first
 
@@ -95,6 +134,8 @@ Reviews of an earlier draft found that these go wrong easily.
   two programs with one journal; a deleted folder with files in it that are held for other changes; a change forgotten
   while it is being held.
 - A list: one that fails, or whose program stops, after each operation, while it is reversed, and part-way through the
-  erasing; two operations in it on one name; two lists at once on the same names; one that is reversed after another
-  program took a name that it needs.
+  erasing; a move and then a replace of the new name, a folder made and then a file put in it, a folder moved and then a
+  file put in it; two lists at once on the same names; a journal that recorded it and whose answer was lost.
+- Remainders: another program that takes the name while a change is reversed, and while it is swapped back; one that is
+  put back, put elsewhere, forgotten, and still there after a restart.
 - Saving on Windows: `a:b` and `a?b`; `Makefile` and `makefile`; `CON`; a junction.

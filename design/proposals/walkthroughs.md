@@ -12,9 +12,10 @@ what the person sees, and the library is what it calls.
   folder](#make-a-folder), [put a folder](#put-a-folder)
 - **Move:** [move or rename](#move-or-rename)
 - **Delete:** [delete a file or a folder](#delete-a-file-or-a-folder), [delete for good](#delete-for-good)
-- **Take back:** [undo and redo](#undo-and-redo), [look after what is held](#look-after-what-is-held)
+- **Undo:** [undo and redo](#undo-and-redo), [settle a remainder](#settle-a-remainder), [look after what is
+  held](#look-after-what-is-held)
 - **Many at once:** [change several things together](#change-several-things-together)
-- **Around them:** [let someone use a folder](#let-someone-use-a-folder-and-take-it-back), [restart the giver's
+- **Around them:** [let someone use a folder](#let-someone-use-a-folder-and-stop), [restart the giver's
   computer](#restart-the-givers-computer)
 
 ## In all of them
@@ -23,17 +24,19 @@ what the person sees, and the library is what it calls.
   said to be incomplete. What a put had written on the giver is erased.
 - **The connection is lost for a while:** everything waits, and goes on when it is back.
 - **It is lost for good during a change:** the person doesn't know whether the change was made. In the next session the
-  application looks in the journal, which says.
-- **The offer doesn't allow it, or has been taken back:** the giver says which, and does nothing. The application knows
-  from the description what an offer allows, so it can leave out what isn't.
+  application asks what came of its request, by the name that it gave it.
+- **The offer doesn't allow it, or isn't offered any more:** the giver says which, and does nothing. The application
+  knows from the description what an offer allows, so it can leave out what isn't.
 - **The giver's system refuses:** nothing is changed, and the person is told why.
 - **Every change** is a list of operations, most often of one. It is recorded before it is begun and again once it is
-  done, and is answered after that. If the giver's program stops between the two, it looks at what is there when it
-  starts again. Where all of the list was done, it records that, and otherwise it reverses what was. That needs a
-  journal that outlasts the program.
+  done, and is answered after that. If the giver's program stops between the two, it reverses what was done when it
+  starts again, which needs a journal that outlasts the program.
+- **Every outcome** is done, not done or not known yet, and can have a [remainder](library.md#outcomes). The application
+  shows the person what is in it: "your old `notes.txt` is safe, but another program has saved a file by that name". It
+  offers to put it somewhere else, or to forget it.
 - **With no journal,** a change is made in the same way, and what it took out is then erased. The person is told
   beforehand that it can't be undone. If the program stops part-way through a list, nothing says what is left to
-  reverse, and what was taken out stays aside.
+  reverse, and what was taken out stays aside. An application with no such journal does best to send lists of one.
 
 ## Look through a folder
 
@@ -42,18 +45,19 @@ what the person sees, and the library is what it calls.
 3. The application shows them as they come. For a folder in it, the person opens that, and this starts again there.
 
 - **An entry can't be read:** the giver says which, and goes on.
-- **A link leads outside the folder:** it is shown as one that leads nowhere, and opening it finds nothing.
+- **A link leads outside the folder:** it is shown as a link that can't be opened.
 
 ## Get a file
 
 1. The person chooses a file, and where to save it. The application gets it with its contents.
 2. The library writes it on this computer as it comes. The person sees how far it has got.
-3. Once all of it has come, it gets its name here.
+3. Once all of it has come, it gets its name here, and the time that it was last changed there.
 
 - **They have it already:** the application sends the etag that it has. If the file is still the same, the giver says so
   and sends nothing.
 - **It was cut off before:** the application asks for the rest, with the etag. If the file has changed since, it starts
   from the beginning.
+- **This computer's disk is full:** the library stops, and the person can go on from there once there is room.
 - **It changes while it is being sent:** the giver says so at the end. The application can get it again.
 - **Part of it can't be read:** the giver says where and how much, and goes on. The library writes zeros there.
 - **This computer can't have that name, or has a file by it:** the library gives it another, and says which.
@@ -64,8 +68,8 @@ what the person sees, and the library is what it calls.
 2. The giver sends each entry with what is in it, and the library saves each as a file is saved above.
 3. At the end, the person sees what is missing, what has gaps, and what has another name here.
 
-- **It was cut off before:** the application looks through the folder, and gets each file that it doesn't have or that
-  has another etag now.
+- **It was cut off before:** the application looks through the folder, and gets each file that it doesn't have, that had
+  gaps, or that has another etag now.
 - **The disk stops answering in one file:** the giver says that no more of it can be read, and goes on to the next.
 
 ## Put a new file
@@ -91,10 +95,11 @@ what the person sees, and the library is what it calls.
 3. The new file comes as above, beside the old one. The giver swaps the two, and looks at what it took out.
 4. If that has the etag, the change is made, and the old file is held.
 
-- **The file changed after the person looked:** the giver swaps the two back, and says so. The application shows the
-  file as it is now, and asks again.
-- **A program has the old file open:** it can go on writing to it. That goes into the old file, and is there if the
-  change is undone before a keeper has it.
+- **The file changed after the person looked:** the giver swaps the two back, and says so. If yet another has come to
+  that place by then, it stays there, and the one that was taken out is the remainder. The application shows the file as
+  it is now, and asks again.
+- **A program has the old file open:** it can go on writing to it. That goes into the old file, which is held. The giver
+  looks at it again before it erases it for a keeper, but what is written after that is lost.
 
 ## Edit a file
 
@@ -102,7 +107,7 @@ what the person sees, and the library is what it calls.
 2. They change it on their own computer, for as long as they like.
 3. They save. The application replaces the file, with the etag from step 1.
 
-- **Someone else changed it meanwhile:** the giver puts nothing there. The person has their own copy still, and can look
+- **Someone else changed it meanwhile:** the giver puts nothing there. The person still has their own file, and can look
   at the other, save theirs under another name, or replace the other with its new etag.
 - **They save again:** the giver gave the new file's etag with its answer, so the application uses that.
 
@@ -141,10 +146,11 @@ what the person sees, and the library is what it calls.
 - **The new place is on another disk:** it can't be done in one step, and the person is told that it takes as long as a
   copy. It is still one change, and nothing goes between the computers:
   1. The giver copies it to the new disk, beside the new place. The person sees how far it has got, and can stop it.
-  2. It moves the copy to its new name, and then the first one aside. If that isn't what it copied, because it changed
-     meanwhile, the giver reverses both and says so.
-  3. It records, in one record, that it has been moved, and then erases the first one. Until the record, anything that
-     stops it leaves the first one in its place, and the copy is erased.
+  2. It moves the new one to its name, and then the first one aside. If a file in it has another etag than it had as it
+     was copied, or files have come or gone, the giver reverses both and says so.
+  3. It records, in one record, that it has been moved. The first one is held, as with any change, and takes up space
+     until that is forgotten. An application that wants the space at once sends the move and forgetting it in one list.
+     Until the record, anything that stops it leaves the first one in its place, and the new one is erased.
 - **Part of it can't be read, or the new disk can't hold all that it is:** nothing is moved.
 - **The new place is in another of the giver's offers:** it is the same as within one, if the two have the same journal
   and the second allows putting. If they have journals of their own, no one record can say that it is done, and the
@@ -184,7 +190,8 @@ The person wants the space now, or wants nothing of it to be left.
    chose.
 3. The giver checks that the offer allows all of it, and moves the folder aside.
 4. It records, in one record, that the folder is deleted and all of that is forgotten, and answers.
-5. It erases the folder and the rest, beside their places or in the keeper, and records that.
+5. It erases the folder and the rest, aside or in the keeper, and records that. What is held in the folder for changes
+   that aren't forgotten, it first moves out, and holds on.
 
 - **Something stops before 4:** the folder is put back, and nothing is forgotten.
 - **Something stops after 4, or the keeper can't be reached:** the journal says what is still to be erased. The giver
@@ -196,32 +203,36 @@ The person selects forty photos and deletes them, or sends three settings files 
 
 1. The application asks itself what the person would want if one of them can't be done. If the rest should still be, it
    sends a request for each, and shows which failed. If not, it sends one list, and the rest of this follows.
-2. The giver checks that the offer allows every operation, and that each file has the etag that was sent. If one
-   doesn't, nothing is done, and the application is told which.
-3. It gets every file that the list puts, and writes each beside its place.
+2. The giver checks that the offer allows every operation, and gets every file that the list puts. If one doesn't come,
+   nothing is done.
+3. It checks that each file that the list changes has the etag that was sent. If one doesn't, nothing is done, and the
+   application is told which.
 4. It does the operations in order, looking each time at what it took out.
 5. It records, in one record, that all of it is done, and answers. The person sees one change, and undoing it takes back
    all of it.
 
 - **One can't be done after others were:** the giver reverses those, and says which one it was. The person sees
   everything as it was.
-- **Another program takes a name while the giver reverses:** that file is left alone. The person is told what of theirs
-  is still aside, and can have it put back at another place.
+- **Another program takes a name while the giver reverses:** its file is left alone, and what belongs there is the
+  remainder. The outcome is still *not done*: everything else is as it was.
 - **Another program looks during step 4:** it can see some done and some not, since a file system can't change several
   names at once.
 
 ## Undo and redo
 
-1. The person looks at the changes that were made. The application gets them from the giver's journal.
-2. They choose one, and *undo*. The giver looks at whether what the change left is still there, and does the reverse:
+1. The person looks at the changes that were made. The application gets them from the giver's journal, if the offer
+   allows the taker to undo.
+2. They choose one, and *undo*. The giver looks at whether what the change left is still there, and does the reverse of
+   each operation, the last one first. All of them are done or none:
 
-   - a file or a folder that was put, or a folder made, is taken out, and held
+   - a file or a folder that was put is taken out, and held. A folder that was made is, if it is empty
    - a file that was replaced is swapped with the old one, and the new one is held
-      - what was moved is moved back, in the same way
+   - what was moved is moved back, in the same way
    - what was deleted is put back
 
 3. The person sees it as it was, and can redo the change, which is the same the other way.
 
+- **A part of it was forgotten:** the change can't be undone, and the application doesn't offer that.
 - **What the change left has been changed since:** nothing is touched. The application shows what is there now. The
   person can undo the later change first, or have what is held put back at another place.
 - **Something else has the name of what was deleted:** neither is touched. It can be put back at another place.
@@ -231,10 +242,31 @@ The person selects forty photos and deletes them, or sends three settings files 
   that has got.
 - **The keeper can't give it back:** nothing is changed, and the person can try again.
 
-## Look after what is held
+## Settle a remainder
 
-1. The application asks the library what is held for a folder that it offers. The journal answers, with how large each
-   is, whether or not the keeper can be reached.
+The person asked for forty photos to be deleted. One couldn't be, so the others were put back. Meanwhile, another
+program had saved a new file by the name of one of those.
+
+1. The outcome is *not done*, with one thing in its remainder. The application says which photo couldn't be deleted, and
+   that `beach.jpg` has no place to go back to, because there is another file by that name.
+2. The person can look at both. They choose one of these, now or later:
+
+   - put it somewhere else, or under another name, which is a change like any other
+   - put it back at its place, once the other file has gone from there
+   - forget it, if they want the other one
+
+3. The journal records what they chose, and the remainder has one thing less.
+
+- **They close the application without choosing:** it stays held, and is among what is held the next time that they
+  look.
+- **The offer doesn't let the taker undo or forget:** the taker's application says that something was left, and the
+  giver's own application settles it.
+
+
+
+1. The application asks the library what is held for a folder that it offers, or for one offered to it that allows
+   undoing. Remainders are among it. The journal answers, with how large each is, whether or not the keeper can be
+   reached.
 2. The person chooses what to forget, or the application does by its own rule: what is older than a month, all but the
    last few, or what takes most space.
 3. The giver records each as forgotten, and then erases it.
@@ -247,20 +279,20 @@ The person selects forty photos and deletes them, or sends three settings files 
 - **Several folders share a keeper:** each journal answers for its own. The check erases only what was held for this
   one.
 
-## Let someone use a folder, and take it back
+## Let someone use a folder, and stop
 
-1. The person who has the folder chooses it, and whether the other may only get, or also put, delete and forget.
+1. The person who has the folder chooses it, and what the other may do: get, put, delete, undo, forget.
 2. Their application attaches a journal, and a keeper if they want one, and offers the folder. It sends the other side
    the description.
 3. The other person uses it as above. The owner sees each change in the journal, and can undo it.
-4. The owner takes the folder back. The giver ends what is under way, and answers nothing more in it. The journal stays,
-   so the owner can still undo what was done.
+4. The owner stops offering the folder. The giver ends what is under way, and answers nothing more in it. The journal
+   stays, so the owner can still undo what was done.
 
 - **The other side uses an old description:** it finds nothing, since the giver looks at the offer each time.
 
 ## Restart the giver's computer
 
-1. The person asks for a restart. The application lists what is being copied, and says that it will be cut off.
+1. The person asks for a restart. The application lists what is being got, and says that it will be cut off.
 2. If the journal doesn't outlast the program, nothing can be undone after this. The application sees what is held, and
    decides with the person whether to put it back, forget it, or leave it on the disk. What it leaves is under the
    giver's own names, which the library gives to the application.
