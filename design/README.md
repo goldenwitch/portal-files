@@ -62,7 +62,7 @@ I want someone on another computer to use a folder of mine, and nothing else I h
 
 - They could use what is in that folder, and got nothing from outside it, whatever links are in it.
 - I chose whether they could only read, or also add, replace and delete.
-- I could see what they had changed, and undo it.
+- I could see what they had changed, and undo it. They couldn't take that from me, unless I had let them.
 - After I took the folder back, they could no longer use it.
 
 ## Put it in my own application
