@@ -7,9 +7,13 @@
 
 mod address;
 mod description;
+mod getting;
 mod giver;
 #[cfg(target_os = "linux")]
 mod linux;
+mod names;
+mod reading;
+mod saving;
 mod taker;
 #[cfg(test)]
 mod tests;
@@ -19,7 +23,9 @@ mod tree;
 
 pub use address::{Address, Name, NotAName};
 pub use description::{Description, NotADescription};
+pub use getting::{Getting, NotGot, Piece, Want};
 pub use giver::{Folder, Giver, GiverBindings, Offer};
+pub use saving::{Hole, NotSaved, Saved, Saving};
 pub use taker::{Entry, Etag, Listing, NotListed, Page, Taker, TakerBindings, TakerKinds, What};
 
 contracts_behaviors::include_contract!(files);

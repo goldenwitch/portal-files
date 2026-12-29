@@ -8,9 +8,14 @@ use contracts_behaviors::testing::{idle, lose, sides_as, within};
 use contracts_behaviors::typed::stock;
 use contracts_portal::memory::Memory;
 
+mod get;
+mod save;
+
 use crate::files::{self, List, list};
-use crate::tree::{Entries, Found, Is, NotOpened, Tree};
-use crate::{Address, Description, Entry, Folder, Giver, Listing, NotListed, Taker, What};
+use crate::tree::{Contents, Entries, Found, Is, NotOpened, Tree};
+use crate::{
+    Address, Description, Entry, Folder, Giver, GiverBindings, Listing, NotListed, Taker, What,
+};
 
 /// A folder of `length` folders, whose third can't be looked at, and which can be read as far as `readable`.
 struct Failing {
@@ -20,6 +25,10 @@ struct Failing {
 }
 
 impl Tree for Failing {
+    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+        Err(NotOpened::Other)
+    }
+
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         if *address != Address::offer() {
             return Err(NotOpened::Unreadable("a bad sector".into()));
@@ -68,9 +77,7 @@ impl Entries for Failed {
     }
 }
 
-async fn joined(
-    giver: files::giver::Bindings<()>,
-) -> (Taker<Memory>, files::giver::Running<Memory>, Memory) {
+async fn joined(giver: GiverBindings) -> (Taker<Memory>, files::giver::Running<Memory>, Memory) {
     let sides = sides_as(&files::contract(), files::taker::SIDE).await;
     let (taker, giving, session) = sides.expect("both sides");
     let taker = Taker::<Memory>::bindings().run(taker).expect("the taker");
@@ -232,6 +239,10 @@ async fn a_page_that_was_not_waited_for_is_in_the_next() {
 struct Slow(Arc<AtomicBool>);
 
 impl Tree for Slow {
+    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+        Err(NotOpened::Other)
+    }
+
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         Ok(Box::new(Slowly(0, self.0.clone())))
     }
@@ -269,6 +280,10 @@ impl Drop for LetGo {
 struct Stuck(Arc<AtomicUsize>, Arc<AtomicBool>);
 
 impl Tree for Stuck {
+    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+        Err(NotOpened::Other)
+    }
+
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         self.0.fetch_add(1, Ordering::SeqCst);
         while !self.1.load(Ordering::SeqCst) {
@@ -311,6 +326,10 @@ async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_
 struct One(fn() -> Found);
 
 impl Tree for One {
+    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+        Err(NotOpened::Other)
+    }
+
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         Ok(Box::new(Once(Some((self.0)()))))
     }
@@ -436,8 +455,9 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
 }
 
 /// A giver that answers each request with a folder that has these names in it.
-fn hostile(names: &'static [&'static [u8]]) -> files::giver::Bindings<()> {
+fn hostile(names: &'static [&'static [u8]]) -> GiverBindings {
     files::giver::Bindings {
+        get: Giver::new().bindings().get,
         list: list::Giver::new(list::GiverSources {
             context: |_| (),
             listing: move |_, _: List| {

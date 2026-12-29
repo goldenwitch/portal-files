@@ -23,3 +23,19 @@ listing = giver:Folder(name bytes 1024, link bool) listing
 limit list 8
 pace list giver 64
 cancel list taker 0
+
+# Gets a file's contents, from a place in it on. Where unless isn't empty, only if the file has another etag, and where
+# only isn't, only if it has that one.
+#
+# Opened gives the length of the whole file, or says that it isn't known. Data is the next bytes, Gap says that this many
+# can't be read, and Whole that there are no more, and whether the file changed since it was opened. Same says that it has
+# the etag that it was not to have, and Changed that it hasn't the one that it was to. NotFile says that what is there is
+# no file. In a file that was opened, Absent says that it was moved from there, and Unreadable that no more of it can be read.
+kind get = taker:Get(offer exact 16, address bytes 32768, unless bytes 64, only bytes 64, from u64) opening
+opening = giver:Opened(sized bool, length u64, changed u64, etag bytes 64) reading
+        / giver:Same / giver:Changed / giver:Unoffered / giver:Absent / giver:NotFile / giver:Unreadable(reason text 1024)
+reading = giver:Data(data bytes 65536) reading / giver:Gap(length u64) reading / giver:Whole(changed bool)
+        / giver:Unoffered / giver:Absent / giver:Unreadable(reason text 1024)
+limit get 8
+pace get giver 8
+cancel get taker 0

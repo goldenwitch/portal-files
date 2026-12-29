@@ -10,3 +10,7 @@ pub mod owner;
 #[doc = include_str!("../../docs/look-through-a-folder.md")]
 #[cfg(all(doctest, target_os = "linux"))]
 struct LookThroughAFolder;
+
+#[doc = include_str!("../../docs/get-a-file.md")]
+#[cfg(doctest)]
+struct GetAFile;

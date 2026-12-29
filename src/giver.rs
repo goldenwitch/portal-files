@@ -9,11 +9,12 @@ use tokio::sync::{Semaphore, watch};
 
 use crate::address::Address;
 use crate::description::{Description, Id};
-use crate::files::{self, Astray, File, List, Other, Unread, Unreadable, list};
-use crate::tree::{Entries, Found, Is, NotOpened, Tree};
+use crate::files::{self, Astray, File, Get, List, Other, Unread, Unreadable, get, list};
+use crate::reading::{Opening, Reading};
+use crate::tree::{Entries, Found, Is, NotOpened, State, Tree};
 
 /// The giver's bindings for one session, which the application passes with its own.
-pub type GiverBindings = files::giver::Bindings<()>;
+pub type GiverBindings = files::giver::Bindings<Opening, ()>;
 
 /// How many entries are read at a time.
 const AT_ONCE: usize = 64;
@@ -46,6 +47,55 @@ impl Folder {
 struct Offered {
     folder: Folder,
     withdrawn: watch::Sender<bool>,
+}
+
+/// What a request is for, and how it is worked on.
+#[derive(Clone)]
+pub(crate) struct Asked {
+    offered: Option<Arc<Offered>>,
+    reads: Arc<Semaphore>,
+}
+
+impl Default for Asked {
+    /// For nothing that is offered.
+    fn default() -> Self {
+        Giver::new().asked(Id::default())
+    }
+}
+
+impl Asked {
+    /// What `read` gives, from the offered folder, where to wait for it holds nothing else up; none once the
+    /// folder isn't offered.
+    pub(crate) async fn read<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&dyn Tree) -> T + Send + 'static,
+    ) -> Option<Result<T, contracts_behaviors::Failed>> {
+        let offered = self.offered.clone()?;
+        let mut withdrawn = offered.withdrawn.subscribe();
+        let tree = offered.folder.0.clone();
+        let reading = async {
+            let turn = self.reads.clone().acquire_owned().await;
+            let read = tokio::task::spawn_blocking(move || {
+                // Until the read is over, whether or not anyone still waits for it.
+                let _turn = turn;
+                read(&*tree)
+            });
+            read.await
+                .map_err(|_| contracts_behaviors::Failed::default())
+        };
+        tokio::select! {
+            biased;
+            _ = withdrawn.wait_for(|withdrawn| *withdrawn) => None,
+            read = reading => Some(read),
+        }
+    }
+
+    /// Whether the folder is still offered.
+    pub(crate) fn is_offered(&self) -> bool {
+        self.offered
+            .as_ref()
+            .is_some_and(|offered| !*offered.withdrawn.borrow())
+    }
 }
 
 type Offers = Arc<Mutex<HashMap<Id, Arc<Offered>>>>;
@@ -81,11 +131,24 @@ impl Giver {
     #[must_use]
     pub fn bindings(&self) -> GiverBindings {
         let giver = self.clone();
+        let reader = self.clone();
         files::giver::Bindings {
+            get: get::Giver::new(get::GiverSources {
+                context: move |asked: &Get| Opening::new(reader.asked(asked.offer), asked),
+                opening: |opening: Arc<Opening>, _| opening,
+                reading: |opening: Arc<Opening>, _| Reading::of(&opening),
+            }),
             list: list::Giver::new(list::GiverSources {
                 context: |_| (),
                 listing: move |_, asked: List| Lister::new(&giver, asked),
             }),
+        }
+    }
+
+    fn asked(&self, offer: Id) -> Asked {
+        Asked {
+            offered: locked(&self.offers).get(&offer).cloned(),
+            reads: self.reads.clone(),
         }
     }
 
@@ -135,68 +198,59 @@ impl Drop for Offer {
 
 /// Answers one request for what is in a folder, as fast as the taker takes it.
 struct Lister {
-    offered: Option<Arc<Offered>>,
+    asked: Asked,
     /// None where what was asked for is no address.
     address: Option<Address>,
     entries: Option<Box<dyn Entries>>,
     queued: VecDeque<list::Listing>,
-    reads: Arc<Semaphore>,
 }
 
 impl Lister {
     fn new(giver: &Giver, asked: List) -> Self {
         Self {
-            offered: locked(&giver.offers).get(&asked.offer).cloned(),
+            asked: giver.asked(asked.offer),
             address: Address::read(asked.address),
             entries: None,
             queued: VecDeque::new(),
-            reads: giver.reads.clone(),
         }
-    }
-
-    /// Reads the next entries where that holds nothing else up.
-    async fn read(&mut self, folder: Folder) {
-        let Ok(turn) = self.reads.clone().acquire_owned().await else {
-            return;
-        };
-        let (opened, address) = (self.entries.take(), self.address.take());
-        let read = tokio::task::spawn_blocking(move || {
-            // Until the read is over, whether or not anyone still waits for it.
-            let _turn = turn;
-            let mut queued = VecDeque::new();
-            let mut entries = match (opened, address) {
-                (Some(entries), _) => entries,
-                (None, None) => return (None, [list::Listing::Absent].into()),
-                (None, Some(address)) => match folder.0.list(&address) {
-                    Ok(entries) => entries,
-                    Err(not) => return (None, [not_opened(not)].into()),
-                },
-            };
-            while queued.len() < AT_ONCE {
-                match entries.next() {
-                    Some(Ok(found)) => queued.push_back(message(found)),
-                    Some(Err(why)) => {
-                        queued.push_back(unreadable(&why));
-                        break;
-                    }
-                    None => {
-                        queued.push_back(list::Listing::Listed);
-                        break;
-                    }
-                }
-            }
-            if !entries.still_there() {
-                return (None, [list::Listing::Absent].into());
-            }
-            (Some(entries), queued)
-        });
-        (self.entries, self.queued) = read
-            .await
-            .unwrap_or_else(|_| (None, [unreadable("the giver failed")].into()));
     }
 }
 
-fn cut(why: &str) -> String {
+/// Reads the next entries of a folder, which is opened first if it isn't yet.
+fn entries(
+    tree: &dyn Tree,
+    opened: Option<Box<dyn Entries>>,
+    address: Option<Address>,
+) -> (Option<Box<dyn Entries>>, VecDeque<list::Listing>) {
+    let mut queued = VecDeque::new();
+    let mut entries = match (opened, address) {
+        (Some(entries), _) => entries,
+        (None, None) => return (None, [list::Listing::Absent].into()),
+        (None, Some(address)) => match tree.list(&address) {
+            Ok(entries) => entries,
+            Err(not) => return (None, [not_opened(not)].into()),
+        },
+    };
+    while queued.len() < AT_ONCE {
+        match entries.next() {
+            Some(Ok(found)) => queued.push_back(message(found)),
+            Some(Err(why)) => {
+                queued.push_back(unreadable(&why));
+                break;
+            }
+            None => {
+                queued.push_back(list::Listing::Listed);
+                break;
+            }
+        }
+    }
+    if !entries.still_there() {
+        return (None, [list::Listing::Absent].into());
+    }
+    (Some(entries), queued)
+}
+
+pub(crate) fn cut(why: &str) -> String {
     why[..why.floor_char_boundary(REASON)].to_owned()
 }
 
@@ -207,7 +261,7 @@ fn unreadable(why: &str) -> list::Listing {
 fn not_opened(not: NotOpened) -> list::Listing {
     match not {
         NotOpened::Absent => list::Listing::Absent,
-        NotOpened::NotFolder => list::Listing::NotFolder,
+        NotOpened::Other => list::Listing::NotFolder,
         NotOpened::Unreadable(why) => unreadable(&why),
     }
 }
@@ -224,11 +278,11 @@ fn message(found: Found) -> list::Listing {
     }
     match is {
         Is::Folder => files::Folder { name, link }.into(),
-        Is::File {
+        Is::File(State {
             length,
             changed,
             etag,
-        } => File {
+        }) => File {
             name,
             link,
             length,
@@ -250,21 +304,20 @@ fn message(found: Found) -> list::Listing {
 impl Source<list::Listing> for Lister {
     fn next(&mut self) -> Answer<'_, list::Listing> {
         Box::pin(async move {
-            let Some(offered) = self.offered.clone() else {
-                return Ok(list::Listing::Unoffered);
-            };
-            let mut withdrawn = offered.withdrawn.subscribe();
-            let reading = async {
-                if self.queued.is_empty() {
-                    self.read(offered.folder.clone()).await;
+            if self.queued.is_empty() {
+                let (opened, address) = (self.entries.take(), self.address.take());
+                let read = self.asked.read(|tree| entries(tree, opened, address));
+                match read.await {
+                    Some(read) => (self.entries, self.queued) = read?,
+                    None => return Ok(list::Listing::Unoffered),
                 }
-                self.queued.pop_front()
-            };
-            tokio::select! {
-                biased;
-                _ = withdrawn.wait_for(|withdrawn| *withdrawn) => Ok(list::Listing::Unoffered),
-                next = reading => next.ok_or_else(contracts_behaviors::Failed::default),
             }
+            if !self.asked.is_offered() {
+                return Ok(list::Listing::Unoffered);
+            }
+            self.queued
+                .pop_front()
+                .ok_or_else(contracts_behaviors::Failed::default)
         })
     }
 }

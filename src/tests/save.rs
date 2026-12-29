@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: BUSL-1.1
+//! Saving what is got in a folder of this computer's, whichever system it runs.
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use contracts_behaviors::testing::within;
+
+use super::get::{Disk, Setting, bytes, disk, setting};
+use crate::{Hole, Name, NotGot, NotSaved, Saved, Saving, Want};
+
+fn name(name: &str) -> Name {
+    Name::new(name).expect("a name")
+}
+
+async fn save(it: &Setting, saving: &mut Saving) -> Result<Saved, NotSaved> {
+    let getting = it.get(saving.want(), u64::MAX).await;
+    let getting = getting.map_err(NotSaved::NotGot)?;
+    within(saving.save(getting, |_| {})).await
+}
+
+fn names(folder: &Path) -> Vec<String> {
+    let names = fs::read_dir(folder).expect("a folder");
+    let names = names.map(|it| {
+        it.expect("an entry")
+            .file_name()
+            .into_string()
+            .expect("text")
+    });
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    names
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_is_saved_as_it_is_and_has_its_name_only_once_all_of_it_has_come() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(disk(bytes(200_000))).await;
+    let mut saving = Saving::new(here.path(), name("beach.jpg"));
+    assert_eq!((saving.want(), saving.part()), (Want::Whole, None));
+    let getting = it.get(saving.want(), u64::MAX).await.expect("got");
+    let mut told = Vec::new();
+    let saved = within(saving.save(getting, |far| {
+        assert_eq!(names(here.path()), ["beach.jpg.part"]);
+        told.push(far);
+    }));
+    let saved = saved.await.expect("saved");
+    assert_eq!(told, [0, 65_536, 131_072, 196_608, 200_000]);
+    let path = here.path().join("beach.jpg");
+    assert_eq!(
+        saved,
+        Saved {
+            path: path.clone(),
+            renamed: false,
+            holes: Vec::new(),
+            changed: false,
+        }
+    );
+    assert_eq!(names(here.path()), ["beach.jpg"]);
+    assert!(fs::read(&path).expect("read") == bytes(200_000));
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    assert_eq!(modified, SystemTime::UNIX_EPOCH + Duration::from_secs(1));
+    assert_eq!((saving.want(), saving.part()), (Want::Whole, None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_that_is_there_is_written_over() {
+    let here = tempfile::tempdir().expect("a folder");
+    fs::write(here.path().join("a.txt"), "mine").expect("written");
+    fs::write(here.path().join("a (2).txt.part"), "mine").expect("written");
+    fs::create_dir(here.path().join("a (2).txt")).expect("made");
+    let it = setting(disk(bytes(10))).await;
+    let mut saving = Saving::new(here.path(), name("a.txt"));
+    let saved = save(&it, &mut saving).await.expect("saved");
+    assert_eq!(saved.path, here.path().join("a (3).txt"));
+    assert!(saved.renamed);
+    fs::write(here.path().join("b.part"), "mine").expect("written");
+    let mut saving = Saving::new(here.path(), name("b"));
+    let saved = save(&it, &mut saving).await.expect("saved");
+    assert_eq!((saved.path, saved.renamed), (here.path().join("b"), false));
+    let all = [
+        "a (2).txt",
+        "a (2).txt.part",
+        "a (3).txt",
+        "a.txt",
+        "b",
+        "b.part",
+    ];
+    assert_eq!(names(here.path()), all);
+    for mine in ["a.txt", "a (2).txt.part", "b.part"] {
+        assert_eq!(fs::read(here.path().join(mine)).expect("read"), b"mine");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn gaps_are_zeros_in_their_places() {
+    let here = tempfile::tempdir().expect("a folder");
+    let mut it = disk(bytes(300_000));
+    // One in two pieces, and one at the end.
+    it.bad = vec![4096..100_000, 299_999..300_000];
+    let it = setting(it).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    let saved = save(&it, &mut saving).await.expect("saved");
+    let hole = |at: u64, end: u64| Hole {
+        at,
+        length: end - at,
+    };
+    assert_eq!(saved.holes, [hole(4096, 102_400), hole(299_008, 300_000)]);
+    let mut whole = bytes(300_000);
+    whole[4096..102_400].fill(0);
+    whole[299_008..].fill(0);
+    assert!(fs::read(&saved.path).expect("read") == whole);
+}
+
+/// A disk that stops answering from `from` on.
+fn stops(length: u64, from: u64) -> Disk {
+    let mut it = disk(bytes(length));
+    it.bad = std::iter::once(from..u64::MAX).collect();
+    it
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_was_cut_off_goes_on_from_there_unless_the_file_has_changed() {
+    const LENGTH: u64 = 20 << 20;
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(stops(LENGTH, 1 << 20)).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    let cut = save(&it, &mut saving).await.expect_err("cut off");
+    assert!(
+        matches!(cut, NotSaved::NotGot(NotGot::Unreadable(_))),
+        "{cut}"
+    );
+    let part = here.path().join("a.part");
+    assert_eq!(saving.part(), Some(&*part));
+    assert_eq!(names(here.path()), ["a.part"]);
+    let Want::Rest { from, .. } = saving.want() else {
+        panic!("it isn't gone on with");
+    };
+    assert!((17 << 20..LENGTH).contains(&from), "{from}");
+
+    // In another session, with the disk as it was.
+    it.disk.lock().unwrap().bad.clear();
+    let again = setting(it.disk.lock().unwrap().clone()).await;
+    let first = again.get(saving.want(), u64::MAX).await.expect("got");
+    assert_eq!(first.at(), from);
+    let mut told = Vec::new();
+    let saved = within(saving.save(first, |far| told.push(far))).await;
+    let saved = saved.expect("saved");
+    assert_eq!(told[0], from);
+    let holes = Hole {
+        at: 1 << 20,
+        length: from - (1 << 20),
+    };
+    assert_eq!(
+        saved.holes,
+        [holes],
+        "it is told of what was passed over before"
+    );
+    let mut whole = bytes(LENGTH);
+    whole[1 << 20..usize::try_from(from).unwrap()].fill(0);
+    assert!(fs::read(&saved.path).expect("read") == whole);
+    assert_eq!(names(here.path()), ["a"]);
+
+    // The file changed meanwhile.
+    let it = setting(stops(LENGTH, 1 << 20)).await;
+    let mut saving = Saving::new(here.path(), name("b"));
+    save(&it, &mut saving).await.expect_err("cut off");
+    *it.disk.lock().unwrap() = {
+        let mut new = disk(vec![9; 1000]);
+        new.time = 5;
+        new
+    };
+    let changed = save(&it, &mut saving).await.expect_err("changed");
+    assert!(matches!(changed, NotSaved::NotGot(NotGot::Changed)));
+    let whole = it.get(Want::Whole, u64::MAX).await.expect("got");
+    let saved = within(saving.save(whole, |_| {})).await.expect("saved");
+    assert_eq!(fs::read(&saved.path).expect("read"), [9; 1000]);
+    assert_eq!(saved.holes, []);
+    assert_eq!(names(here.path()), ["a", "b"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_isnt_the_rest_isnt_put_after_what_there_is() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(disk(bytes(1000))).await;
+    let whole = it.get(Want::Whole, u64::MAX).await.expect("got");
+    let etag = whole.etag().clone();
+    let from = 500;
+    let rest = it.get(Want::Rest { etag, from }, u64::MAX).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    let not = within(saving.save(rest.expect("got"), |_| {})).await;
+    assert!(matches!(not, Err(NotSaved::NotTheRest)), "{not:?}");
+    assert_eq!(names(here.path()), [""; 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_isnt_wanted_any_more_can_be_deleted() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(stops(20 << 20, 10)).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    save(&it, &mut saving).await.expect_err("cut off");
+    assert_eq!(names(here.path()), ["a.part"]);
+    saving.discard().expect("deleted");
+    assert_eq!((names(here.path()).len(), saving.part()), (0, None));
+    assert_eq!(saving.want(), Want::Whole);
+    saving.discard().expect("nothing to delete");
+    // Someone deleted it first.
+    save(&it, &mut saving).await.expect_err("cut off");
+    fs::remove_file(here.path().join("a.part")).expect("deleted");
+    saving.discard().expect("it is gone");
+    // What is dropped stays, for a person to find.
+    save(&it, &mut saving).await.expect_err("cut off");
+    drop(saving);
+    assert_eq!(names(here.path()), ["a.part"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_folder_that_isnt_there_is_said_so() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(disk(bytes(10))).await;
+    let mut saving = Saving::new(here.path().join("gone"), name("a"));
+    match save(&it, &mut saving).await {
+        Err(NotSaved::Here(why)) => assert_eq!(why.kind(), ErrorKind::NotFound),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_that_changed_as_it_was_read_is_saved_and_says_so() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(disk(bytes(2_000_000))).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    let getting = it.get(saving.want(), u64::MAX).await.expect("got");
+    let change = |far| {
+        if far == 65_536 {
+            it.disk.lock().unwrap().data.truncate(1_500_000);
+        }
+    };
+    let saved = within(saving.save(getting, change)).await.expect("saved");
+    assert!(saved.changed);
+    assert_eq!(fs::metadata(&saved.path).unwrap().len(), 1_500_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_name_that_this_computer_cant_have_is_another() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(disk(bytes(10))).await;
+    let mut saving = Saving::new(here.path(), name("a:b?"));
+    let saved = save(&it, &mut saving).await.expect("saved");
+    let is = if cfg!(windows) { "a%3Ab%3F" } else { "a:b?" };
+    assert_eq!(names(here.path()), [is]);
+    assert_eq!(saved.renamed, cfg!(windows));
+    // On Windows, one name with the other's letters is the other's.
+    for name in ["Makefile", "makefile"] {
+        let mut saving = Saving::new(here.path(), Name::new(name).unwrap());
+        save(&it, &mut saving).await.expect("saved");
+    }
+    assert_eq!(names(here.path()).len(), 3);
+}

@@ -7,7 +7,7 @@ it works](how-it-works.md) has the rules that they follow, and [the vocabulary](
 Unless a walkthrough says otherwise, the person uses the **taker's** computer, and the files are on the **giver's**. On
 both, the application is what the person sees, and the library is what it calls.
 
-- **Get:** [look through a folder](../docs/look-through-a-folder.md), [get a file](#get-a-file), [get a folder](#get-a-folder)
+- **Get:** [look through a folder](../docs/look-through-a-folder.md), [get a file](../docs/get-a-file.md), [get a folder](#get-a-folder)
 - **Put:** [put a new file](#put-a-new-file), [replace a file](#replace-a-file), [edit a file](#edit-a-file), [make a
   folder](#make-a-folder), [put a folder](#put-a-folder)
 - **Move:** [move or rename](#move-or-rename)
@@ -41,25 +41,10 @@ both, the application is what the person sees, and the library is what it calls.
   reverse, and what was taken out stays aside. An application whose folder has no journal, or one that doesn't outlast
   the program, does best to send lists of one.
 
-## Get a file
-
-1. The person chooses a file, and where to save it. The application gets it with its contents.
-2. The library writes it on this computer as it comes. The person sees how far it has got.
-3. Once all of it has come, it gets its name here, and the time that it was last changed there.
-
-- **They have it already:** the application sends the etag that it has. If the file is still the same, the giver says so
-  and sends nothing.
-- **It was cut off before:** the application asks for the rest, with the etag. If the file has changed since, it starts
-  from the beginning.
-- **This computer's disk is full:** the library stops, and the person can go on from there once there is room.
-- **It changes while it is being sent:** the giver says so at the end. The application can get it again.
-- **Part of it can't be read:** the giver says where and how much, and goes on. The library writes zeros there.
-- **This computer can't have that name, or has a file by it:** the library gives it another, and says which.
-
 ## Get a folder
 
 1. The person chooses a folder, and where to save it.
-2. The giver sends each entry with what is in it, and the library saves each as a file is saved above.
+2. The giver sends each entry with what is in it, and the library saves each as [one file](../docs/get-a-file.md) is saved.
 3. At the end, the person sees what is missing, what has gaps, and what has another name here.
 
 - **It was cut off before:** the application looks through the folder, and gets each file that it doesn't have, that had

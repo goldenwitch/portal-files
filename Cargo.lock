@@ -843,6 +843,7 @@ dependencies = [
  "contracts-portal",
  "getrandom 0.4.4",
  "rustix",
+ "tempfile",
  "tokio",
 ]
 

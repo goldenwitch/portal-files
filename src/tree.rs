@@ -8,6 +8,30 @@ use crate::address::Address;
 pub(crate) trait Tree: Send + Sync + 'static {
     /// Opens the folder at `address` to be listed.
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened>;
+
+    /// Opens the file at `address` to be read.
+    fn read(&self, address: &Address) -> Result<Box<dyn Contents>, NotOpened>;
+}
+
+/// A file that is being read.
+pub(crate) trait Contents: Send {
+    /// How the file is now.
+    fn state(&self) -> Result<State, String>;
+
+    /// Reads into `into` from the byte numbered `at`, and gives how many were read: none at the end.
+    fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String>;
+
+    /// Whether the file is still in the offer, as far as can be told: at the address that it was opened by, or deleted.
+    fn still_there(&self) -> bool;
+}
+
+/// What the system says of a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct State {
+    pub length: u64,
+    /// Nanoseconds since 1970.
+    pub changed: i64,
+    pub etag: Vec<u8>,
 }
 
 /// What is in a folder, one after another.
@@ -20,11 +44,12 @@ pub(crate) trait Entries: Send {
     fn still_there(&self) -> bool;
 }
 
-/// Why a folder could not be opened.
+/// Why a folder or a file could not be opened.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NotOpened {
     Absent,
-    NotFolder,
+    /// It is something else.
+    Other,
     Unreadable(String),
 }
 
@@ -40,12 +65,7 @@ pub(crate) struct Found {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Is {
     Folder,
-    File {
-        length: u64,
-        /// Nanoseconds since 1970.
-        changed: i64,
-        etag: Vec<u8>,
-    },
+    File(State),
     Other,
     /// A link that leads to nothing in the offer.
     Astray,
