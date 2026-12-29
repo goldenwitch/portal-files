@@ -29,9 +29,11 @@ what the person sees, and the library is what it calls.
 - **The giver's system refuses:** nothing is changed, and the person is told why.
 - **Every change** is a list of operations, most often of one. It is recorded before it is begun and again once it is
   done, and is answered after that. If the giver's program stops between the two, it looks at what is there when it
-  starts again, and records whether the change was made. That needs a journal that outlasts the program.
+  starts again. Where all of the list was done, it records that, and otherwise it reverses what was. That needs a
+  journal that outlasts the program.
 - **With no journal,** a change is made in the same way, and what it took out is then erased. The person is told
-  beforehand that it can't be undone.
+  beforehand that it can't be undone. If the program stops part-way through a list, nothing says what is left to
+  reverse, and what was taken out stays aside.
 
 ## Look through a folder
 
