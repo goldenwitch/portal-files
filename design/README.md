@@ -22,18 +22,6 @@ may be failing, and I may not get a second try. My computer runs Windows or Linu
   have isn't all of it.
 - Copying changed nothing in the files on the other computer.
 
-## Copy a whole disk before it fails
-
-The disk's folders no longer open, or I don't expect the disk to last. I want a copy of all of it, so that I can
-try to recover my files from the copy. The disk is larger than either computer's memory.
-
-*It worked when*
-
-- A recovery tool on my computer could work on the copy as it would on the disk.
-- During the copy, I could see how much had come and how much was left, and could stop it.
-- I was told how much of the disk couldn't be read, or that the copy ended before the disk's end.
-- Copying wrote nothing to the disk.
-
 ## Get a file onto the other computer
 
 I'm repairing the computer and need a tool on it, or a settings file that I corrected on mine. The file is on my
@@ -61,6 +49,8 @@ Rescue is one: its users work in a page in their browser, or by commands. I'd ra
   command, stayed as quick as before.
 - When my users asked to restart the other computer, I could tell them which copies the restart would cut off.
 - A restart left no file on the other computer with only part of its contents.
+- My application opened a disk itself and handed it over, and my users got a copy of it. They were told how much
+  couldn't be read.
 - My application could give the other computer a file it needs, such as a driver, from wherever I keep it.
 - When the other computer asked for something that neither my application nor its users had offered it, it was
   refused.
