@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 # Proposal: the library
 
-A person takes files off the other computer and puts files on it, through an application that already connects the two
-([the journeys](../README.md)). The part of Portal Files on the other computer is the **host**, and the part on the
-computer in use is the **guest**. The guest asks for every copy. To put a file on the host, the guest offers it by a
-number, and the host fetches it by that number. An application can offer a file in the same way.
+Two computers use each other's files over a session that an application has already started
+([the journeys](../README.md)). Each side offers files and folders, and the other gets, puts and deletes what is in them by
+[address](../vocabulary.md). Both sides are the same, and what a side can use is what it was offered.
+
+The library has its own model of files, which holds what Linux and Windows each have. A file is turned from its system's form
+into the model as it is read, and into a system's form as it is written, and nowhere between.
 
 The key words MUST, SHOULD and MAY are as in
 [Portal Contracts' vocabulary](https://github.com/goldenwitch/portal-contracts/blob/main/spec/vocabulary.md), and the
@@ -12,173 +14,281 @@ other words as in [this library's](../vocabulary.md).
 
 ## The contract
 
-`files.contract`, which an application's contract includes:
+`files.contract` is for one direction. An application includes it twice, with its sides the other way round:
 
 ```text
-# The conversations of Portal Files, between the host, on the other computer, and the guest, on the one in use.
-#
-# Paths are the host's. A reason is detail for a person to read: the message says what went wrong.
-
-# Takes the file at a path off the host, or the folder there as a tar archive. File gives its length, and
-# Data its bytes in order. Gap says that this many bytes of the file it names were sent as zeros, and Missing
-# that what it names isn't in the archive, or not all of it is. In a folder, both name it as the archive does.
-# Taken says that all of it was sent. Absent says that nothing is at the path, Unfit that what is there can't be
-# copied, Unreadable that no more of it can be read, and Leaving that the host copies no more.
-kind take = guest:Take(path text 4096) finding
-finding = host:File(length u64) sending / host:Folder sending / host:Absent / host:Unfit(reason text 1024)
-        / host:Unreadable(reason text 1024) / host:Leaving
-sending = host:Data(data bytes 65536) sending / host:Gap(path text 4096, length u64) sending
-        / host:Missing(path text 4096, reason text 1024) sending
-        / host:Taken / host:Unreadable(reason text 1024) / host:Leaving
-limit take 2
-pace take host 8
-cancel take guest 256
-
-# Puts what the guest offered by this number at a path on the host. Placed says that it is there, whole. Occupied
-# says that something is there already, NoPlace that the path can't name a new file, Full that there is no room for
-# it, Unwritable that the disk can't take it, Undelivered that the guest didn't send all of it, and Leaving that
-# the host copies no more.
-kind put = guest:Put(path text 4096, offer u64) putting
-putting = host:Placed / host:Occupied / host:NoPlace(reason text 1024) / host:Full
-        / host:Unwritable(reason text 1024) / host:Undelivered / host:Leaving
-limit put 2
-cancel put guest 256
-
-# Gets what the guest offered by this number. Sent says that all of it was sent, Unoffered that nothing is offered by the
-# number, and Failed that the guest can't get the rest of it.
-kind fetch = host:Fetch(offer u64) fetching
-fetching = guest:Bytes(data bytes 65536) fetching / guest:Sent / guest:Unoffered / guest:Failed(reason text 1024)
-limit fetch 4
-pace fetch guest 8
-cancel fetch host 256
+include from_machine desk taker
+include from_desk desk giver
 ```
 
-## Taking
+```text
+# The conversations of Portal Files in one direction. The giver offers files and folders, and the taker asks for what
+# is in them. An application includes this contract twice, once for each direction.
+#
+# An offer is a number that the giver gave. An address says what is meant in it: names from the offer down, with a
+# slash between each two, and nothing for the offer itself. A name is any bytes but a slash and a zero, and is not "."
+# or "..". A version is the giver's mark for a file, folder or link as it was, and nothing where any will do. A time
+# is nanoseconds from the start of 1970 in UTC, as 64-bit two's complement. A reason is detail for a person to read:
+# the message says what went wrong.
+#
+# System is 1 for Unix, where mode is the permission bits, and owner and group are numbers. It is 2 for Windows, where
+# mode is the file attributes and the others are 0. It is 0, as they all are, where none of these is known.
 
-The host's application gives the library a `System`, which says what is at a path: contents that can be read at an offset,
-with their length, or a folder. The library has one for Linux. Rescue wraps it, to open a disk itself and give that as
-contents.
+# Gets what is at an address. For a folder, that is the folder and what is in it, with what is in the folders below too
+# if below is set. Files come with their contents if contents is set. From is where to start in a file.
+#
+# Each entry comes after the folder it is in, and before anything outside that folder. In a file, Data is the next
+# bytes, Gap says that this many couldn't be read, and Ended that there are no more, and whether the file changed as
+# it was read. A Link has its text, as its system has it, and the address it leads to if that is inside the offer.
+# Other is what has no contents to give, such as a device. Missing says that an entry, or the rest of a folder,
+# couldn't be read. Got says that this is all.
+kind get = taker:Get(offer u64, address bytes 32768, version bytes 64, below bool, contents bool, from u64) giving
+giving = giver:Folder(address bytes 32768, version bytes 64, modified u64, system u64, mode u64, owner u64,
+                      group u64) giving
+       / giver:Link(address bytes 32768, version bytes 64, modified u64, text bytes 32768, inside bool,
+                    to bytes 32768) giving
+       / giver:Other(address bytes 32768, version bytes 64) giving
+       / giver:Missing(address bytes 32768, reason text 1024) giving
+       / giver:File(address bytes 32768, version bytes 64, modified u64, system u64, mode u64, owner u64,
+                    group u64, sized bool, length u64) reading
+       / giver:Got / giver:Unoffered / giver:Refused / giver:Absent / giver:Changed / giver:Unfit(reason text 1024)
+       / giver:Unreadable(reason text 1024) / giver:Leaving
+reading = giver:Data(data bytes 65536) reading / giver:Gap(length u64) reading / giver:Ended(changed bool) giving
+        / giver:Unreadable(reason text 1024) / giver:Leaving
+limit get 8
+pace get giver 8
+cancel get taker 256
 
-- **A file's length is settled as it is opened.** The host MUST send exactly the bytes that `File` said, and no more if
-  the file grows. Where it has become shorter, the rest is a gap.
-- **A file that ends within its first 65,536 bytes is read before `File` is sent,** and its length is what was read. The
-  kernel's own files, such as those in `/proc`, say that they are empty. One that says so and holds more than that is `Unfit`.
-- **What can't be read is a gap.** The host MUST try the 4,096-byte block that a failed read starts in by itself, and send
-  zeros for it if that fails too. It MUST send one `Gap` for each file that has any, with the total, after the file's bytes,
-  or before the `Unreadable` that cuts them short.
-- **A disk that stops answering ends the copy.** After 16 MiB in a row of one file that can't be read, the host MUST send
-  `Unreadable`. What is gone because the file became shorter doesn't count.
-- **A folder is a tar archive** in the pax format, whose entries start at the folder's own name, or at `.` for `/`. It holds
-  folders, files, and links as links. The host MUST send `Missing` for a file, folder or link that it can't open, for a file
-  that would be `Unfit` by itself, and for a folder whose list of files breaks off. It leaves out devices, pipes and sockets,
-  which have no contents, and says nothing of them.
-- **A `Gap` or `Missing` names a path as text.** Linux takes any bytes for a name, so the host MUST replace what isn't UTF-8
-  with U+FFFD, and cut the path at 4,096 bytes. The archive holds each name as it is.
-- **The path itself can be a link,** and the host copies what it leads to.
+# Puts a file at an address, with the contents that the taker offers in the other direction by the number source, or
+# makes a folder there. Replaces is the version of the file that it takes the place of, and nothing where nothing is
+# to be there. Placed gives the change its number in the journal, or 0 if none is kept.
+#
+# Occupied says that something is there, Changed that it is not the version named, Absent that the folder to put it in,
+# or the file to replace, isn't there, Unfit that the giver's system can't have it, Full that there is no room,
+# Unwritable that it couldn't be written, and Undelivered that the source didn't come whole.
+kind put = taker:Put(offer u64, address bytes 32768, source u64, replaces bytes 64) putting
+         / taker:Make(offer u64, address bytes 32768) putting
+putting = giver:Placed(change u64, version bytes 64) / giver:Unoffered / giver:Refused / giver:Occupied
+        / giver:Changed / giver:Absent / giver:Unfit(reason text 1024) / giver:Full
+        / giver:Unwritable(reason text 1024) / giver:Undelivered / giver:Leaving
+limit put 4
+cancel put taker 256
 
-The host MUST write nothing to what it copies.
+# Deletes what is at an address, if it is the version named. A folder with anything in it is deleted only if below is
+# set. Deleted gives the change its number, as Placed does.
+kind delete = taker:Delete(offer u64, address bytes 32768, version bytes 64, below bool) deleting
+deleting = giver:Deleted(change u64) / giver:Unoffered / giver:Refused / giver:Absent / giver:Changed
+         / giver:NotEmpty / giver:Unfit(reason text 1024) / giver:Unwritable(reason text 1024) / giver:Leaving
+limit delete 1
 
-## Putting
+# The journal of an offer: its changes that can be undone or redone, the oldest first. What is 1 for a file put where
+# there was nothing, 2 for a file replaced, 3 for a folder made, and 4 for what was deleted.
+kind journal = taker:Journal(offer u64) telling
+telling = giver:Change(change u64, address bytes 32768, what u64, undone bool) telling
+        / giver:Told / giver:Unoffered / giver:Leaving
+limit journal 1
+pace journal giver 8
+cancel journal taker 256
 
-1. The guest offers the file, and sends `Put` with the offer's number.
-2. The host checks the path. It MUST answer `Occupied` where anything is there, a link included, and `NoPlace` where the
-   folder isn't there or the path doesn't name a file.
-3. The host creates a file in the same folder, named `.portal-files.<16 random hexadecimal digits>.part`. It MUST create it
-   as a new file, and never open one that is there. The file gets the permissions that a new file gets on that computer, so a
-   program has to be made one before it runs.
-4. The host fetches the offer, and writes each `Bytes` before it takes the next, so that a slow disk slows the guest.
-5. After `Sent`, the host MUST flush the file to the disk, and then give it its name in one step that fails if anything has
-   that name. On a file system with no such step, it MUST first create an empty file by that name, as a new file, and then
-   rename over that one.
-6. The host MUST flush the folder too, where the file system can, and then send `Placed`.
-
-If the put ends in any other way, the host MUST delete the files that it created. If the other computer loses power, the file
-from step 3 stays there, by that name, and on a file system with no such step as 5 asks for, an empty file can be left by the
-name that was asked for. A put that is stopped as it finishes can still have placed its file.
-
-Rescue names this file after the one being put, `.tool.part`, and opens it if it is there. It then writes through a link
-by that name, and a second put to the same path can empty the file that the first has just placed. Step 3 prevents both.
+# Undoes a change, does it again, or forgets it, which erases what was kept for it. Unknown says that the journal has no
+# such change, or that it is undone already or not undone. The rest are as in put and delete.
+kind revise = taker:Undo(offer u64, change u64) revising / taker:Redo(offer u64, change u64) revising
+            / taker:Forget(offer u64, change u64) revising
+revising = giver:Revised / giver:Unoffered / giver:Unknown / giver:Occupied / giver:Changed / giver:Absent
+         / giver:NotEmpty / giver:Unwritable(reason text 1024) / giver:Leaving
+limit revise 1
+```
 
 ## Offers
 
-An offer is something the guest can send: contents that are asked for a piece at a time, so that neither computer holds the
-whole file. The library numbers the offers of a session from 0.
+- The giver numbers its offers from 1, and doesn't use a number again in the session. The application tells the other side
+  what each offer is, in a conversation of its own.
+- An offer is a **folder**, or the **contents** of one file. Contents have the empty address alone. They are read at any
+  place, as a file or an opened disk is, or once from the start, as a download is.
+- An offer allows getting, putting and deleting, each or not. The giver MUST answer `Refused` to what isn't allowed. To
+  replace a file, both putting and deleting MUST be allowed. Contents allow getting alone.
+- A `Get` of contents that can be read once MUST be answered `Unoffered` after the first, and `Unfit` where `from` isn't 0.
+- When the application withdraws an offer, the giver MUST answer `Unoffered` to each new request in it, and end each `Get`
+  under way with `Leaving`.
 
-- The guest MUST answer `Unoffered` to a number that isn't offered now. It sends each offer once. The application
-  withdraws an offer by letting go of it, and the guest MUST then end a fetch of it that is under way with `Failed`.
-- The guest MUST send `Failed` where the contents end before a length that is known for them, as a download that breaks
-  off does.
-- The library makes the offer for a `put`. For a file that the application needs, its part on the guest's computer makes
-  the offer and sends the number in a conversation of its own, and its part on the host's computer fetches it.
-- The library MUST keep two of the four fetches for puts. An application that asks for a third at once gets `Busy`.
+## Addresses
 
-The contents can come from anywhere. Rescue's web fetcher stays in Rescue, and gives contents.
+- The giver MUST answer `Unfit` to an address that has an empty name, `.`, `..` or a zero byte in it, and to a name that
+  its system can't have. On Windows, that is a name with a control character or one of `\ : * ? " < > |` in it, one that
+  ends in a dot or a space, and a device's name, such as `CON`.
+- On Linux a name is its bytes. On Windows it is the name in [WTF-8](https://simonsapin.github.io/wtf-8/), which is UTF-8 that
+  can also hold the names Windows allows and Unicode doesn't.
+- Neither side changes a name to another form of the same letters, or to another case. Whether `readme` finds `README` is up
+  to the giver's file system.
+- As text, for a person or a URI, each byte that isn't a letter, a digit, a slash or one of `-._~` is `%` and two hexadecimal
+  digits, as Rescue writes its own.
+
+## Staying inside the folder
+
+The offered folder is the root for every address and link in it.
+
+- The giver MUST follow a link in an address, the last name included, as if the offered folder were the root of its file
+  system. A link's text that starts at a root starts at the offered folder, and `..` there stays there.
+- The system MUST do that as it opens the file, and not the giver before it, since a link can change in between. On
+  Linux this is `openat2` with `RESOLVE_IN_ROOT` and `RESOLVE_NO_MAGICLINKS`. A Linux without it, before 5.6, can't offer a
+  folder. On Windows the giver opens one name at a time from the folder before it, without following links, and works out
+  each link by this rule.
+- For what is in a folder, and for a put and a delete, the giver MUST open the folder as above and then work from the opened
+  folder, by name, without following a link.
+- A folder's files, those mounted in it and those with another name elsewhere (hard links) are all in it.
+
+## Getting
+
+- **The first entry is what the address leads to,** at the address that was asked for. Below it, links are given as links.
+- **A version** is made of the file's number in its file system, its length and the time it was modified. Moving a file
+  doesn't change it. A program that changes a file and sets that time back isn't noticed.
+- **A `Get` that names a version** MUST be answered `Changed` if the file has another. A taker that goes on with a file from
+  where it stopped MUST name the version it has.
+- **A file is given to the length it has as it is opened,** which `File` says. The kernel's own files, such as those in `/proc`,
+  say that they are empty, and some offers don't know. `sized` is then false, `length` is 0, and the file is given to its end.
+- **What can't be read is a `Gap`.** The giver MUST try the 4,096-byte block that a failed read starts in by itself before it
+  gives that block as a gap. After 16 MiB in a row that can't be read, it MUST end with `Unreadable`.
+- **`Ended` says `changed`** if the version is another after the last read, or fewer bytes came than `length` said.
+- The giver MUST send `Missing` for what it can't open or list, with the address of its folder where its own is too long, and
+  go on. It MUST leave out the files that it keeps for itself ([below](#changing)).
+- The taker MUST cancel a `Get` whose entry isn't directly in a folder that it was given and hasn't been left. It MUST take
+  a name from the giver as one that can hold anything.
+
+## Changing
+
+The giver doesn't write over a file, and doesn't erase one until its change is forgotten. It uses files of its own beside the
+one that is changed, named `.portal-files.` and 16 random hexadecimal digits, each of which it MUST create as a new file.
+
+**A put** of a file:
+
+1. The giver checks the address, and gets the source from the taker, in the other direction, with `contents` set. It writes
+   each part to a file of its own before it takes the next. A gap in the source, or a source that changed as it was read,
+   makes the put `Undelivered`.
+2. It gives the file the time that the source has. Where both systems are Unix, it gives it the permission bits of the source
+   too, without set-user-ID, set-group-ID and the sticky bit. It flushes the file to the disk.
+3. Where nothing is to be replaced, it moves the file to its name in one step that fails if anything has that name, and then
+   answers `Occupied`.
+4. Where a version is to be replaced, it swaps the two files in one step, and checks the version of the one it took out. If
+   that isn't the version named, it swaps them back and answers `Changed`. Only a file can be replaced: for anything else it
+   answers `Occupied`.
+5. It flushes the folder, where the file system can, and answers `Placed`.
+
+**A delete** moves the entry to a name of the giver's own beside it, checks its version, and moves it back if it is another.
+The version of a folder says nothing of what is in the folders below it. The `Delete` MUST name a version, and the offer
+itself can't be deleted: the giver answers `Refused`.
+
+A file system may lack a step that these need:
+
+- With no swap, the giver takes the old file out first, and then puts the new one in. For a moment, there is nothing by that
+  name.
+- With no move that fails where the name is taken, the giver MUST answer `Unwritable`, and change nothing.
+
+If a put ends in any other way, the giver MUST delete the file that it wrote. A change that is stopped as it finishes can
+still be made, and is then in the journal. If the giver's computer loses power, its own files stay where they are, by their
+own names, and what was replaced or deleted is in them.
+
+## The journal
+
+The giver keeps the journal with the offered folder, and an application that offers the same folder in its next session
+offers the same journal. It lasts as long as the application's program.
+
+- Each change is in it with what it took out, and with the versions before and after. It holds the last 100, or as many as the
+  application says, and none if it says 0.
+- **Undo** puts back what the change took out, and keeps what the change put in, by the same steps. **Redo** does the same the
+  other way.
+- Changes can be undone in any order. The giver MUST NOT undo or redo one if what is there isn't the version that the
+  change left: it answers `Changed`, `Occupied` or `Absent`. A folder that was made is taken out only if it is empty, and
+  otherwise the answer is `NotEmpty`.
+- **Forget** erases what is kept for a change, and that frees its space. The giver forgets the oldest change when there are
+  too many, and all of them when the application closes the journal. With a journal of 0, it forgets each change as soon as
+  it is made.
+- The taker can undo what the offer allows it to change. The giver's own application can do so in any case.
+
+## Writing to a computer's own files
+
+The library gives an application two ways to keep what it gets. Neither writes over a file.
+
+- **Saving in a folder** creates each entry as a new one, working from the opened folder without following links. Where
+  the system can't have a name, it writes the characters that it can't have as `%` and two digits. Where the name is
+  taken, as `Makefile` is on Windows once `makefile` is there, it adds a number. It tells the application each name
+  that it changed. It makes a link where the link leads inside what was got and the system lets it, and otherwise says
+  that it didn't. Gaps are zeros, and the application is told of each.
+- **A tar archive**, in the pax format, holds every name and link as it was. Gaps are zeros in it, and the application is
+  told of each. A file whose length isn't known and is more than 65,536 bytes is left out, and the application is told.
 
 ## Stopping, restarting and losing the connection
 
-- When the application lets go of a take, a put or a fetch before it ends, the library MUST cancel its conversation.
-- The guest can list the takes and puts under way, by path, and stop them all. That withdraws every offer too, so that the
-  fetches end.
-- `Host::leave` is for before a restart. From then on, the host MUST answer each `Take` and `Put` with `Leaving`, and end
-  each take under way with `Leaving`. Puts under way go on, and `leave` returns once each has ended
-  and what it had to delete is deleted, those that were stopped included. `Host::stay` undoes it, for a computer that didn't
-  restart.
-- An application that doesn't want to wait for puts stops them at the guest first, as Rescue does.
+- When the application lets go of a get or a put before it ends, the library MUST cancel its conversation.
+- Of the eight gets in a direction, the library MUST keep four for puts. A request past what the contract allows at once
+  fails as `Busy`.
+- `leave` is for before a restart. From then on, a side answers each new request with `Leaving`, and ends each get under way
+  so. Puts and deletes under way go on. It returns once each has ended and the journal is closed. `stay` undoes it for a
+  computer that didn't restart, with an empty journal.
 - While Portal looks for a lost connection, a copy waits, and goes on when it is found. When the session ends, each copy ends
-  with it. A new session starts a copy from the beginning.
+  with it, and the offers too. In a new session, the taker asks for the files that it doesn't have, and for the
+  rest of the one that was cut off.
 - A session can't finish while a copy is under way, so the application stops them all before it closes the session.
 
 ## What an application gets
 
-On the other computer:
+It is the same on both sides, here on Rescue's desk:
 
 ```rust
-let (bindings, host) = portal_files::host(system);
-let running = rescue::machine::Bindings { write_image: .., files: bindings }.run(side)?;
-let host = host.join(running.files.clone());   // a put that came before waits for this
-
-host.fetch(number).await?;       // contents, a piece at a time
-host.leave().await;              // before a restart
-```
-
-On the computer in use:
-
-```rust
-let (bindings, guest) = portal_files::guest();
-let running = rescue::desk::Bindings { write_image: .., files: bindings }.run(side)?;
-let guest = guest.join(running.files.clone());
-
-let mut taking = guest.take("/mnt/Users/Ana").await?;    // taking.length: none for a folder
-while let Some(piece) = taking.next().await? {
-    // Data, a Gap or a Missing, in the order they came.
+let (bindings, files) = portal_files::files();
+let running = rescue::desk::Bindings {
+    write_image: ..,
+    from_machine: bindings.taker,
+    from_desk: bindings.giver,
 }
-let putting = guest.put("/tmp/tool", contents);          // putting.sent(): how much has gone
-putting.placed().await?;
-let offer = guest.offer(contents);                       // offer.number(), until it is let go
+.run(side)?;
+let files = files.join(running.from_machine.clone());
+
+let theirs = files.theirs(number);                  // an offer of the other side's
+let mut got = theirs.get(&address, All).await?;     // or Entries, or Details
+while let Some(piece) = got.next().await? { .. }    // an entry, data, a gap, or what is missing
+
+let change = theirs.put(&address, contents, NothingThere).await?;   // or Replacing(version)
+theirs.undo(change).await?;
+
+let mine = files.offer(folder.allow(Get | Put));    // mine.number(), until it is let go
 ```
 
 Each failure is a value that says which of the contract's it is, with its reason where it has one. Three more come from
-the application's own side: `Busy`, where two takes, puts or fetches are under way already, `Stopped`, and `Lost`, where the
-session ended. A put whose contents failed gives the application's own error back. The sentences that a person reads are the
-application's.
+the application's own side: `Busy`, `Stopped`, and `Lost`, where the session ended. A put whose contents failed gives the
+application's own error back. The sentences that a person reads are the application's.
 
 ## In Rescue
 
-- The contract has `include files desk guest` in place of `take_file`, `place_file` and `fetch`. Rescue keeps what it ranks
-  above them, now above `files.take` and `files.fetch`. Any application SHOULD rank the conversations that its users wait on
-  above those two.
-- `World` loses `take_file` and `place_file`, and Rescue passes a `System` that opens disks.
-- Before a restart, the machine waits for `Host::leave`, and then for its disk writes.
-- The page and the desk commands word each failure, and name what is missing and what has gaps. They limit how many they
-  show, since a failing disk can have any number.
+- The contract includes this one twice, in place of `take_file`, `place_file` and `fetch`. Rescue keeps what it ranks above
+  those, now above `from_machine.get` and `from_desk.get`. Any application SHOULD rank the conversations that its users
+  wait on above those two.
+- The machine offers `/`, with everything allowed, and says its number in `Hello`. It offers the contents of each disk, for
+  getting, and says the number in the disk's `Disk`.
+- The desk offers one file at a time, for a put. Its web fetcher stays in Rescue, and gives contents.
+- `files/<path>` stays the URI of a file. The page and the desk commands save a folder as a tar archive, as now. Before a
+  file is replaced or deleted, they say what would be lost, as they do for a disk.
+- `World` loses `take_file` and `place_file`. Before a restart, the machine waits for `leave`, and then for its disk writes.
 - Its sticks have to be made again. [Showing the screen with Portal Remote](https://github.com/goldenwitch/portal-rescue/issues/72)
   needs that too, so one release SHOULD carry both.
 
+## The order it is built in
+
+The contract holds all of it from the start, since a change to it means minting communities again.
+
+1. Offering folders on Linux, offering contents on both, getting, and the tar archive.
+2. Putting, deleting and the journal on Linux.
+3. Saving in a folder, on Linux and Windows.
+4. Offering folders on Windows. Until then the library has no way to do so there.
+
+Rescue can move to it after the second.
+
 ## Shown by
 
-- Each journey's outcomes, over a session in memory and a made-up file system.
-- On Linux, a file, a folder, and contents with parts that can't be read, copied and compared byte by byte.
-- A link, a file and a folder already at the path of a put, and one that appears there during it: each is unchanged after.
-- Two puts to one path at once: one is placed whole, and the other gets `Occupied`.
-- A put that is stopped, whose contents fail, or whose session ends, at each step: nothing that it created is left.
-- Rescue's contract, including this one, compiles, and Rescue's own tests of files pass.
+- Each journey's outcomes, over a session in memory, with each system's own file system.
+- Every way out of an offered folder that a link, `..`, `/proc` or a change of link in mid-request can try: none gives a
+  file from outside.
+- Names from each system, including those that aren't text, got, saved on the other and put back.
+- A put, a delete, an undo and a redo, each stopped at every step, and each with another program changing the file at
+  that step: no contents that were there are lost.
+- A giver that sends entries out of order or outside their folder: the taker cancels, and has written nothing outside.
+- Rescue's contract, including this one twice, compiles, and Rescue's own tests of files pass.

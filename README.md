@@ -1,10 +1,10 @@
 # Portal Files
 
-Copy files and folders off another computer, and put files on it. The two computers connect through
-[Portal](https://github.com/goldenwitch/portal), so the other one needs no public address.
+Use the files on another computer: copy them either way, replace them, delete them, and undo it. The two
+computers connect through [Portal](https://github.com/goldenwitch/portal), so the other one needs no public address.
 
-Portal Files is a library, for applications that copy files between two computers.
-[Portal Rescue](https://github.com/goldenwitch/portal-rescue) is the one it is made for.
+Portal Files is a library, for applications that connect two computers.
+[Portal Rescue](https://github.com/goldenwitch/portal-rescue) is the first.
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
 - [Vocabulary](design/vocabulary.md)
