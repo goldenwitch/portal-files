@@ -35,6 +35,8 @@ pub(super) struct Disk {
     pub there: bool,
     /// Another program moves it as it is read past here.
     pub there_until: Option<u64>,
+    /// How many reads have failed.
+    pub failed: usize,
     /// How many bytes a read gives at most.
     pub most: usize,
 }
@@ -54,12 +56,16 @@ pub(super) fn disk(data: Vec<u8>) -> Disk {
         time: 1_000_000_000,
         there: true,
         there_until: None,
+        failed: 0,
         most: usize::MAX,
     }
 }
 
 pub(super) fn bytes(length: u64) -> Vec<u8> {
-    (0..length).map(|at| (at % 251) as u8 + 1).collect()
+    let some: Vec<_> = (1..=251).collect();
+    let mut all = some.repeat(usize::try_from(length).unwrap() / some.len() + 1);
+    all.truncate(usize::try_from(length).unwrap());
+    all
 }
 
 impl Tree for Made {
@@ -97,9 +103,10 @@ impl Contents for Made {
     }
 
     fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String> {
-        let disk = self.disk.lock().unwrap();
+        let mut disk = self.disk.lock().unwrap();
         let end = (disk.data.len() as u64).min(at.saturating_add(into.len() as u64));
         if disk.bad.iter().any(|bad| at < bad.end && end > bad.start) {
+            disk.failed += 1;
             return Err("a bad\u{1b}sector".to_owned());
         }
         let Ok(at) = usize::try_from(at) else {
@@ -244,6 +251,18 @@ async fn what_cant_be_read_is_a_gap_and_the_rest_comes() {
         assert!(came == whole, "{bad:?}");
         assert!(!getting.was_changed());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_disk_that_is_slow_to_fail_is_asked_little_more_than_once_for_each_block() {
+    let mut it = disk(bytes(1 << 20));
+    it.bad = vec![65_536..65_536 * 5];
+    let it = setting(it).await;
+    let mut getting = it.get(Want::Whole, NO_LIMIT).await.expect("got");
+    let (_, gaps, ended) = all(&mut getting).await;
+    assert_eq!((gaps, ended), (vec![65_536..65_536 * 5], Ok(())));
+    // Each of the 64 blocks, and for each of the four pieces that they are in, the piece as a whole.
+    assert_eq!(it.disk.lock().unwrap().failed, 64 + 4);
 }
 
 #[tokio::test(start_paused = true)]

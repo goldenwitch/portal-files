@@ -198,6 +198,33 @@ async fn what_isnt_the_rest_isnt_put_after_what_there_is() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_rest_of_another_file_or_from_elsewhere_isnt_taken_for_the_rest() {
+    let here = tempfile::tempdir().expect("a folder");
+    let it = setting(stops(20 << 20, 1 << 20)).await;
+    let mut saving = Saving::new(here.path(), name("a"));
+    save(&it, &mut saving).await.expect_err("cut off");
+    let Want::Rest { etag, from } = saving.want() else {
+        panic!("it isn't gone on with");
+    };
+    let mut other = disk(bytes(20 << 20));
+    other.time = 7;
+    let other = setting(other).await;
+    let whole = other.get(Want::Whole, u64::MAX).await.expect("got");
+    let of_another = Want::Rest {
+        etag: whole.etag().clone(),
+        from,
+    };
+    let of_another = other.get(of_another, u64::MAX).await.expect("got");
+    let from = from - 4096;
+    let elsewhere = it.get(Want::Rest { etag, from }, u64::MAX).await;
+    for getting in [of_another, elsewhere.expect("got")] {
+        let not = within(saving.save(getting, |_| {})).await;
+        assert!(matches!(not, Err(NotSaved::NotTheRest)), "{not:?}");
+    }
+    assert_eq!(names(here.path()), ["a.part"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn one_that_isnt_wanted_any_more_can_be_deleted() {
     let here = tempfile::tempdir().expect("a folder");
     let it = setting(stops(20 << 20, 10)).await;

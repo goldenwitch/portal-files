@@ -137,21 +137,19 @@ impl Reader {
     /// Reads a file's start, to tell how long one that ends within it is. The kernel's own files, such as those in
     /// `/proc` and `/sys`, say a wrong length.
     fn read_first(&mut self) {
-        let mut data = vec![0; PIECE];
-        let mut read = 0;
-        while read < PIECE {
-            match self.file.read_at(&mut data[read..], read as u64) {
-                Ok(0) => {
-                    self.length = Some(read as u64);
+        let mut data = Vec::new();
+        while data.len() < PIECE {
+            match self.read(PIECE - data.len(), data.len() as u64) {
+                Ok(more) if more.is_empty() => {
+                    self.length = Some(data.len() as u64);
                     break;
                 }
-                Ok(more) => read += more,
+                Ok(more) => data.extend(more),
                 // It is met again, and passed over, as the file is given.
                 Err(_) => return,
             }
         }
-        data.truncate(read);
-        if self.length.is_some_and(|length| length < read as u64) {
+        if self.length.is_some_and(|length| length < data.len() as u64) {
             // It goes on past where it was said to end.
             self.length = None;
         }
@@ -170,15 +168,13 @@ impl Reader {
 
     fn read_next(&mut self) -> get::Reading {
         let piece = match self.first.take() {
-            Some(data) if !data.is_empty() => Ok(data),
-            _ => self.piece(),
+            Some(data) => Ok(data),
+            None => self.piece(),
         };
         match piece {
             Ok(data) if data.is_empty() => {
-                let short = self.length.is_some_and(|length| self.at < length);
                 let same = self.file.state().is_ok_and(|now| now == self.state);
-                let changed = short || !same;
-                Whole { changed }.into()
+                Whole { changed: !same }.into()
             }
             Ok(data) => {
                 self.at += data.len() as u64;
@@ -197,15 +193,16 @@ impl Reader {
 
     /// The next bytes, as many as can be read at once; none at the end.
     fn piece(&self) -> Result<Vec<u8>, String> {
-        self.read(self.most(PIECE as u64)).or_else(|why| {
-            let block = self.most(self.block(self.at));
-            self.read(block).map_err(|_| why)
+        self.read(self.most(PIECE as u64), self.at).or_else(|why| {
+            let block = self.most(self.block());
+            self.read(block, self.at).map_err(|_| why)
         })
     }
 
-    fn read(&self, most: usize) -> Result<Vec<u8>, String> {
+    /// Up to `most` bytes from the one numbered `at`; none at the end.
+    fn read(&self, most: usize, at: u64) -> Result<Vec<u8>, String> {
         let mut data = vec![0; most];
-        let read = self.file.read_at(&mut data, self.at)?;
+        let read = self.file.read_at(&mut data, at)?;
         data.truncate(read);
         Ok(data)
     }
@@ -218,25 +215,20 @@ impl Reader {
         usize::try_from(bytes.min(left)).unwrap_or(PIECE)
     }
 
-    /// How far it is from `at` to the end of the block that it is in.
-    fn block(&self, at: u64) -> u64 {
-        BLOCK - at % BLOCK
+    /// How far it is to the end of the block that is next.
+    fn block(&self) -> u64 {
+        BLOCK - self.at % BLOCK
     }
 
-    /// How much can't be read from here on, of what one piece could have had. A disk can take long over each block.
+    /// How much can't be read from here on, of what one piece could have had. The first block is known not to be. A disk can
+    /// take long over each, so each is tried once.
     fn gap(&self) -> u64 {
-        let most = self.most(PIECE as u64) as u64;
-        let mut gap = self.block(self.at).min(most);
-        while gap < most {
-            let at = self.at.saturating_add(gap);
-            let more = self.block(at).min(most - gap);
-            let mut block = vec![0; usize::try_from(more).unwrap_or(PIECE)];
-            if self.file.read_at(&mut block, at).is_ok() {
-                break;
-            }
-            gap += more;
-        }
-        gap
+        let end = self.at.saturating_add(self.most(PIECE as u64) as u64);
+        let second = self.at.saturating_add(self.block());
+        let good = (second..end)
+            .step_by(BLOCK as usize)
+            .find(|at| self.read(BLOCK as usize, *at).is_ok());
+        good.unwrap_or(end) - self.at
     }
 }
 

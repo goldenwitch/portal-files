@@ -6,5 +6,7 @@ test_workspace = true
 # in place of 64 gives the same list.
 exclude_re = [
     "Address::offer -> Self with Default",
-    "replace < with <= in Lister::read",
+    "replace < with <= in entries",
+    # What writes to a file on Windows is built only there, where cargo-mutants doesn't run. The tests do.
+    "with .* in write_all_at",
 ]

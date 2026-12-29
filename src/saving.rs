@@ -293,15 +293,15 @@ fn create(folder: &Path, name: &Name) -> io::Result<New> {
     })
 }
 
-/// Gives the file at `from` its name in `folder`, or the first like it that nothing has.
+/// Gives the file at `from` its name in `folder`, or the first like it that nothing has, and says whether that is another.
 fn place(from: &Path, folder: &Path, name: &Name) -> io::Result<(PathBuf, bool)> {
-    let (path, nth) = first_free(|nth| {
+    let path = first_free(|nth| {
         let path = folder.join(names::here(name, nth, ""));
         move_to(from, &path)?;
-        Ok((path, nth))
+        Ok(path)
     })?;
     let as_it_was = path.file_name().map(|name| name.as_encoded_bytes()) == Some(name.as_bytes());
-    Ok((path, nth > 1 || !as_it_was))
+    Ok((path, !as_it_was))
 }
 
 /// Moves the file at `from` to `to`, or fails if anything is there.
