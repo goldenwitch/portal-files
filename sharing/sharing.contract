@@ -1,0 +1,9 @@
+# An application that shares folders between an owner's computer and a guest's.
+
+include from_owner guest taker
+include from_guest guest giver
+
+# What the owner offers the guest: each offer's description, as Portal Files made it.
+kind offers = guest:Ask telling
+telling = owner:Offered(description bytes 1040) telling / owner:Told
+limit offers 1

@@ -8,7 +8,8 @@ Portal Files is a library, for applications that connect two computers.
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
 - [How it works](design/how-it-works.md): offers, addresses, changes and their outcomes, and the rules.
-- [Walkthroughs](design/walkthroughs.md): what happens, step by step, in each thing that a person does.
+- [Look through a folder](docs/look-through-a-folder.md): how an application does this, and what the library does.
+- [Walkthroughs](design/walkthroughs.md): what happens, step by step, in the other things that a person does.
 - [Vocabulary](design/vocabulary.md)
 
 ## Develop it
@@ -17,8 +18,9 @@ You need the current stable Rust.
 
 ```sh
 cargo fmt --all -- --check
-cargo test --all-targets
-cargo clippy --all-targets -- -D warnings
+cargo test --workspace --all-targets
+cargo test --workspace --doc
+cargo clippy --workspace --all-targets -- -D warnings
 ci/spdx.sh
 ```
 

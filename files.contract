@@ -1,0 +1,25 @@
+# The conversations of Portal Files, for the offers that one computer makes to another. An application includes this
+# contract twice, with its sides the other way round, so that either computer can make offers.
+#
+# An offer is known by 16 random bytes, which the giver's application sends in a message of its own. An address is the
+# names from the offer down, with a slash between each two, and is empty for the offer itself. A name is any bytes but a
+# slash and a zero, and is not "." or "..". A reason is detail for a person to read: the message says what went wrong.
+
+# Lists what is in a folder. Each entry has its name, and link says whether that is of a link, which is then listed as what
+# it leads to. Changed is nanoseconds from the start of 1970 in UTC, as 64-bit two's complement. An etag is the giver's
+# mark for the file as it is now.
+#
+# Other is what is neither a folder nor a file, such as a device. Astray is a link that leads to nothing in the offer, and
+# Unread an entry that couldn't be looked at. Listed says that this is all. Unoffered says that there is no such offer now,
+# Absent that nothing is at the address, NotFolder that what is there is no folder, and Unreadable that it, or the rest of it,
+# can't be read.
+kind list = taker:List(offer exact 16, address bytes 32768) listing
+listing = giver:Folder(name bytes 1024, link bool) listing
+        / giver:File(name bytes 1024, link bool, length u64, changed u64, etag bytes 64) listing
+        / giver:Other(name bytes 1024, link bool) listing
+        / giver:Astray(name bytes 1024) listing
+        / giver:Unread(name bytes 1024, reason text 1024) listing
+        / giver:Listed / giver:Unoffered / giver:Absent / giver:NotFolder / giver:Unreadable(reason text 1024)
+limit list 8
+pace list giver 64
+cancel list taker 0
