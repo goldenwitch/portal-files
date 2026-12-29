@@ -125,8 +125,8 @@ what the person sees, and the library is what it calls.
 
 ## Move or rename
 
-1. The person gives a file or a folder another name, or moves it to another folder in the same offer. The application
-   asks for one move, with the etag if it is a file.
+1. The person gives a file or a folder another name, or moves it to another folder. The application asks for one move,
+   with the etag if it is a file.
 2. The giver ends each put under way in a folder that is moved, as for a delete.
 3. It moves it in one step that fails if the new name is taken. That takes as long for a large folder as for a small
    file, and nothing goes between the computers.
@@ -135,10 +135,20 @@ what the person sees, and the library is what it calls.
 - **The new name is taken:** nothing is moved. The application shows what is there, and asks for another name, or
   deletes that first.
 - **The file changed after the person looked:** it stays where it was, and the application shows it again and asks.
-- **The new place is on another file system,** such as another disk that is mounted in the folder: it can't be done in
-  one step, so the giver says so and moves nothing. The application can get it, put it there and delete the first, once
-  the person knows that it takes as long as a copy.
-- **The new place is in another offer:** the same.
+- **The new place is on another disk:** it can't be done in one step, and the person is told that it takes as long as a
+  copy. It is still one change, and nothing goes between the computers:
+  1. The giver copies it to the new disk, beside the new place. The person sees how far it has got, and can stop it.
+  2. It moves the copy to its new name, and then the first one aside. If that isn't what it copied, because it changed
+     meanwhile, the giver reverses both and says so.
+  3. It records, in one record, that it has been moved, and then erases the first one. Until the record, anything that
+     stops it leaves the first one in its place, and the copy is erased.
+- **Part of it can't be read, or the new disk can't hold all that it is:** nothing is moved.
+- **The new place is in another of the giver's offers:** it is the same as within one, if the two have the same journal
+  and the second allows putting. If they have journals of their own, no one record can say that it is done, and the
+  giver refuses.
+- **The new place is on the taker's computer:** each computer has its own journal, so it is two changes. The application
+  gets it, and deletes the first only once all of it is there. If something stops between, there are two, and never
+  none.
 - **A link in the folder led to something outside it:** it can lead elsewhere from the new place, since the link itself
   isn't changed.
 
@@ -184,7 +194,7 @@ The person wants the space now, or wants nothing of it to be left.
 
    - a file or a folder that was put, or a folder made, is taken out, and held
    - a file that was replaced is swapped with the old one, and the new one is held
-   - what was moved is moved back
+      - what was moved is moved back, in the same way
    - what was deleted is put back
 
 3. The person sees it as it was, and can redo the change, which is the same the other way.

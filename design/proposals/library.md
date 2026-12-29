@@ -23,9 +23,9 @@ vocabulary](../vocabulary.md).
   - how long the contents are, when they were last changed and their etag, where those are known
   - whether a get that was cut off can go on from where it stopped
 - **A description is what was so when it was made.** The giver checks each request against the offer as it is then.
-- **The verbs are get, put, move and delete.** A get of a folder gives what is in it. A move is within one offer, and
-  gives a file or a folder another name, another folder, or both. An offer says whether it allows getting, putting and
-  deleting, and a move needs the last two.
+- **The verbs are get, put, move and delete.** A get of a folder gives what is in it. A move gives a file or a folder
+  another name, another folder, or both. It can go from one of a giver's offers to another, where both have the same
+  journal. An offer says whether it allows getting, putting and deleting, and a move needs the last two.
 - **An address is an offer and the names below it,** the same whatever system either computer runs. The library has its
   own model of files, and turns it into a system's form only where a file is read or written.
 - **An offered folder is the root** for every address and link in it.
@@ -33,12 +33,15 @@ vocabulary](../vocabulary.md).
   change only what it saw, to go on with a copy only of the same contents, or not to get again what it has.
 - **A change can be undone and redone.** What it replaced or deleted is moved aside, and erased once the change is
   forgotten.
+- **What takes several steps is one change, where one record in the journal says that all of it is done.** Until that
+  record, it is reversed if anything stops it. What can't be reversed, which is erasing, comes after it.
 - **A change and forgetting go together where the application asks for that,** as in deleting something for good. It is
-  one request, and one record in the journal says that both are done. So the journal never has one without the other.
-  The erasing comes after that record, and again until it has worked.
+  one request and one record, so the journal never has one without the other. The erasing is tried again until it has
+  worked.
 - **An application attaches a journal and a keeper to a folder that it offers.** The journal records each change, and
   the keeper holds what was moved aside. Either can be the library's, in memory or in a folder on any computer, or the
-  application's own. They only store and give back: the library makes every change and every check itself.
+  application's own. They only store and give back: the library makes every change and every check itself. Several
+  folders can have the same journal.
 - **The journal is the truth about what is held.** What a keeper has and the journal doesn't is a leftover, to be
   erased. What the journal has and the keeper doesn't is lost, and the journal comes to say so.
 - **The application manages what is held, through the library.** It can list it, with what each thing is, how large, and
@@ -81,8 +84,9 @@ Reviews of an earlier draft found that these go wrong easily.
   or becomes shorter, as it is read; a file in `/proc` or `/sys`, whose length is wrong; a disk that stops answering
   part-way; a name that isn't text; entries that a hostile giver puts outside their folder.
 - Changing: another program saving to the same name between any two steps; two puts to one name; a move of a folder into
-  itself, onto a name that differs only in case, or to another file system; a link already at the name; a program that
-  stops at any step, of an undo as well as of a change; a file system with no swap, or whose file numbers don't last.
+  itself, onto a name that differs only in case, or to another file system, stopped at each step or with the first one
+  changed while it is copied; a link already at the name; a program that stops at any step, of an undo as well as of a
+  change; a file system with no swap, or whose file numbers don't last.
 - The journal and the keeper: one that did what it was asked and whose answer was lost; two folders that share a keeper;
   two programs with one journal; a deleted folder with files in it that are held for other changes; a change forgotten
   while it is being held.
