@@ -79,5 +79,7 @@ Rescue is one: its users work in a page in their browser, or by commands. I'd ra
 - A restart left no file on the other computer with only part of its contents.
 - My application could [offer](vocabulary.md) something other than a file, such as a disk it has opened or a download, and it
   was got as a file is.
+- I chose where the record of changes goes, and where what was replaced or deleted is kept: in memory, in a folder here
+  or on another computer, or in storage of my own.
 - I wrote the same code for Windows and for Linux.
 - When the other computer asked for something that wasn't offered, it was refused.

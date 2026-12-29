@@ -16,5 +16,8 @@
 - **Copy**: the work of sending one file or one folder from either computer to the other. It lasts until all of it has
   arrived or it ends early. What arrives is a file or a folder, and not "a copy".
 - **Gap**: a part of a file that couldn't be read, known by where it is and how long.
-- **Journal**: the giver's record of the changes that were made in an offer, with what each replaced or deleted, so that
-  they can be undone and redone. To **forget** a change is to erase what was kept for it.
+- **Change**: a file put, a folder made, or something deleted, in an offered folder.
+- **Journal**: the record of the changes that were made in an offered folder, in order.
+- **Keeper**: what holds the files that changes replaced or deleted, where they don't stay beside their places.
+- **Attach**: to give an offered folder its journal or its keeper, which can be the library's or the application's own.
+- **Undo**, **redo** and **forget**: to take a change back, to make it again, and to erase what was held for it.
