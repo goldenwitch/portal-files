@@ -217,8 +217,11 @@ impl Saving {
             // Whatever came of it, there is no part of the file any more.
             let _ = self.end().await;
         }
-        // Dropped, it deletes the file that it made, now or once it has.
-        self.starting = None;
+        if let Some(starting) = &mut self.starting {
+            // Dropped, it deletes the file that it made.
+            drop(working(starting).await);
+            self.starting = None;
+        }
         let Some(part) = &self.part else {
             return Ok(());
         };
