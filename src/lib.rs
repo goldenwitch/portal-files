@@ -1,2 +1,2 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! Copy files between two computers.
+//! Use the files on another computer.

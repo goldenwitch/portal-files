@@ -1,12 +1,14 @@
 # Portal Files
 
-Copy files and folders off another computer, and put files on it. The two computers connect through
-[Portal](https://github.com/goldenwitch/portal), so the other one needs no public address.
+Use the files on another computer: copy them either way, replace them, delete them, and undo it. The two
+computers connect through [Portal](https://github.com/goldenwitch/portal), so the other one needs no public address.
 
-Portal Files is a library, for applications that copy files between two computers.
-[Portal Rescue](https://github.com/goldenwitch/portal-rescue) is the one it is made for.
+Portal Files is a library, for applications that connect two computers.
+[Portal Rescue](https://github.com/goldenwitch/portal-rescue) is one.
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
+- [How it works](design/how-it-works.md): offers, addresses, changes and their outcomes, and the rules.
+- [Walkthroughs](design/walkthroughs.md): what happens, step by step, in each thing that a person does.
 - [Vocabulary](design/vocabulary.md)
 
 ## Develop it
@@ -14,6 +16,7 @@ Portal Files is a library, for applications that copy files between two computer
 You need the current stable Rust.
 
 ```sh
+cargo fmt --all -- --check
 cargo test --all-targets
 cargo clippy --all-targets -- -D warnings
 ci/spdx.sh
