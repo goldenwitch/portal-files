@@ -1,41 +1,32 @@
-# The conversations of Portal Files, for the offers that one computer makes to another. An application includes this
+# The conversation of Portal Files, for the offers that one computer makes to another. An application includes this
 # contract twice, with its sides the other way round, so that either computer can make offers.
 #
-# An offer is known by 16 random bytes, which the giver's application sends in a message of its own. An address is the
-# names from the offer down, with a slash between each two, and is empty for the offer itself. A name is any bytes but a
-# slash and a zero, and is not "." or "..". A reason is detail for a person to read: the message says what went wrong.
+# An offer is known by 16 random bytes, which the giver's application sends in a message of its own. design/asking.md says
+# what each message is for, and when the giver sends it.
+kind ask = taker:Ask(offer exact 16, levels u64, contents bool, entries u64, bytes u64) asking
+asking = taker:Start(address bytes 32768) asking
+       / taker:Have(address bytes 32768, etag bytes 64, from u64) asking
+       / taker:Go answering
 
-# Lists what is in a folder. Each entry has its name, and link says whether that is of a link, which is then listed as what
-# it leads to. Changed is nanoseconds from the start of 1970 in UTC, as 64-bit two's complement. An etag is the giver's
-# mark for the file as it is now.
-#
-# Other is what is neither a folder nor a file, such as a device. Astray is a link that leads to nothing in the offer, and
-# Unread an entry that couldn't be looked at. Listed says that this is all. Unoffered says that there is no such offer now,
-# Absent that nothing is at the address or that the folder has gone from there, NotFolder that what is there is no folder, and Unreadable that it, or the rest of it,
-# can't be read.
-kind list = taker:List(offer exact 16, address bytes 32768) listing
-listing = giver:Folder(name bytes 1024, link bool) listing
-        / giver:File(name bytes 1024, link bool, length u64, changed u64, etag bytes 64) listing
-        / giver:Other(name bytes 1024, link bool) listing
-        / giver:Astray(name bytes 1024) listing
-        / giver:Unread(name bytes 1024, link bool, reason text 1024) listing
-        / giver:Listed / giver:Unoffered / giver:Absent / giver:NotFolder / giver:Unreadable(reason text 1024)
-limit list 8
-pace list giver 64
-cancel list taker 0
+answering = giver:Folder(entry u64, under u64, name bytes 1024, link bool) answering
+          / giver:File(entry u64, under u64, name bytes 1024, link bool, length u64, changed u64, etag bytes 64) answering
+          / giver:Other(under u64, name bytes 1024, link bool) answering
+          / giver:Absent(under u64, name bytes 1024) answering
+          / giver:Unread(under u64, name bytes 1024, link bool, reason text 1024) answering
+          / giver:Listed(folder u64) answering
+          / giver:Cut(folder u64, gone bool, reason text 1024) answering
+          / giver:Opened(file u64, sized bool, length u64, changed u64, etag bytes 64, from u64) reading
+          / giver:Had(file u64) answering
+          / giver:Same(file u64, first u64) answering
+          / giver:Unopened(file u64, gone bool, reason text 1024) answering
+          / giver:Done / giver:TooMany / giver:TooLong / giver:Unoffered
 
-# Gets a file's contents, from a place in it on. Where unless isn't empty, only if the file has another etag, and where
-# only isn't, only if it has that one.
-#
-# Opened gives the length of the whole file, or says that it isn't known. Data is the next bytes, Gap says that this many
-# can't be read, and Whole that there are no more, and whether the file changed since it was opened. Same says that it has
-# the etag that it was not to have, and Changed that it hasn't the one that it was to. NotFile says that what is there is
-# no file. In a file that was opened, Absent says that it was moved from there, and Unreadable that no more of it can be read.
-kind get = taker:Get(offer exact 16, address bytes 32768, unless bytes 64, only bytes 64, from u64) opening
-opening = giver:Opened(sized bool, length u64, changed u64, etag bytes 64) reading
-        / giver:Same / giver:Changed / giver:Unoffered / giver:Absent / giver:NotFile / giver:Unreadable(reason text 1024)
-reading = giver:Data(data bytes 65536) reading / giver:Gap(length u64) reading / giver:Whole(changed bool)
-        / giver:Unoffered / giver:Absent / giver:Unreadable(reason text 1024)
-limit get 8
-pace get giver 8
-cancel get taker 0
+reading = giver:Data(data bytes 16384) reading
+        / giver:Gap(length u64) reading
+        / giver:Whole(altered bool) answering
+        / giver:Broken(gone bool, reason text 1024) answering
+        / giver:TooLong / giver:Unoffered
+
+limit ask 16
+pace ask giver 256
+cancel ask taker 0

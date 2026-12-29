@@ -11,15 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use contracts_behaviors::testing::{idle, lose, within};
-use contracts_behaviors::typed::stock;
 use contracts_portal::memory::Memory;
 
-use super::joined;
-use crate::files::{self, Data, Gap, Get, Opened, Whole, get};
-use crate::tree::{Contents, Entries, NotOpened, State, Tree};
+use super::{joined, joined_with, says};
+use crate::files::{self, Data, File, Gap, Opened, ask};
+use crate::tree::{Contents, Entries, Is, NotOpened, State, Tree};
 use crate::{
-    Address, Description, Folder, Getting, Giver, GiverBindings, Name, NotGot, Offer, Piece, Taker,
-    Want,
+    Address, Description, Folder, Getting, Giver, Name, NotGot, Offer, Piece, Taker, Want,
 };
 
 /// A file as a test sets it up, on a disk that can fail.
@@ -79,6 +77,16 @@ pub(super) fn bytes(length: u64) -> Vec<u8> {
 }
 
 impl Tree for Made {
+    fn look(&self, address: &Address) -> (bool, Is) {
+        let is = match self.read(address) {
+            Ok(file) => file.state().map_or_else(Is::Unread, Is::File),
+            Err(NotOpened::Absent) => Is::Astray,
+            Err(NotOpened::Other) => Is::Folder,
+            Err(NotOpened::Unreadable(why)) => Is::Unread(why),
+        };
+        (false, is)
+    }
+
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         Err(NotOpened::Other)
     }
@@ -110,6 +118,7 @@ impl Contents for Made {
             length,
             changed: disk.time,
             etag: etag.concat(),
+            disk: 0,
         })
     }
 
@@ -355,29 +364,29 @@ async fn no_more_comes_than_was_asked_for() {
     let it = setting(endless).await;
     let mut getting = it.get(Want::Whole, 150_000).await.expect("got");
     let (came, _, ended) = all(&mut getting).await;
-    assert_eq!((came.len(), ended), (131_072, Err(NotGot::TooLong)));
+    assert_eq!((came.len(), ended), (150_000, Err(NotGot::TooLong)));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_file_that_changes_as_it_is_read_says_so() {
     let change = |change: fn(&mut Disk)| async move {
-        let it = setting(disk(bytes(2_000_000))).await;
+        let it = setting(disk(bytes(20_000_000))).await;
         let mut getting = it.get(Want::Whole, NO_LIMIT).await.expect("got");
         within(getting.next()).await.expect("got").expect("a piece");
         change(&mut it.disk.lock().unwrap());
         let (came, _, ended) = all(&mut getting).await;
-        (came.len() + 65_536, ended, getting.was_changed())
+        (came.len() + 16_384, ended, getting.was_changed())
     };
     let written = change(|it| it.time += 1).await;
-    assert_eq!(written, (2_000_000, Ok(()), true));
+    assert_eq!(written, (20_000_000, Ok(()), true));
     // No more of it comes than it had.
     let grown = change(|it| it.data.extend([7; 1000])).await;
-    assert_eq!(grown, (2_000_000, Ok(()), true));
-    let shorter = change(|it| it.data.truncate(1_500_000)).await;
-    assert_eq!(shorter, (1_500_000, Ok(()), true));
+    assert_eq!(grown, (20_000_000, Ok(()), true));
+    let shorter = change(|it| it.data.truncate(15_000_000)).await;
+    assert_eq!(shorter, (15_000_000, Ok(()), true));
     let (came, ended, _) = change(|it| it.there = false).await;
     assert_eq!(ended, Err(NotGot::Absent));
-    assert!(came < 1_000_000, "{came} came");
+    assert!(came < 10_000_000, "{came} came");
 }
 
 #[tokio::test(start_paused = true)]
@@ -454,10 +463,7 @@ async fn a_file_is_read_no_faster_than_it_is_taken_and_ends_with_its_offer_or_th
     within(getting.next()).await.expect("got");
     idle().await;
     let ahead = it.read.load(Ordering::SeqCst);
-    assert!(
-        ahead <= 20 * 65_536,
-        "{ahead} were read for one that was taken"
-    );
+    assert!(ahead <= 5 << 20, "{ahead} were read for one that was taken");
     drop(getting);
     idle().await;
     assert_eq!(it.read.load(Ordering::SeqCst), ahead);
@@ -482,27 +488,31 @@ async fn a_file_is_read_no_faster_than_it_is_taken_and_ends_with_its_offer_or_th
     assert_eq!(all(&mut getting).await.2, Err(NotGot::Lost));
 }
 
-/// A giver that says that a file has `length` bytes, and then sends these.
-fn hostile(length: Option<u64>, said: Vec<fn() -> get::Reading>) -> GiverBindings {
-    files::giver::Bindings {
-        get: get::Giver::new(get::GiverSources {
-            context: |_: &Get| crate::reading::Opening::default(),
-            opening: move |_, _| {
-                let opened = Opened {
-                    sized: length.is_some(),
-                    length: length.unwrap_or(0),
-                    changed: 0,
-                    etag: Vec::new(),
-                };
-                stock::once(async move { opened.into() })
-            },
-            reading: move |_, _| {
-                let said: Vec<_> = said.iter().map(|said| said()).collect();
-                stock::list(said, Whole { changed: false }.into())
-            },
-        }),
-        list: Giver::new().bindings().list,
+type Answering = fn() -> ask::Answering;
+
+fn file(entry: u64, length: u64) -> ask::Answering {
+    File {
+        entry,
+        under: 0,
+        name: Vec::new(),
+        link: false,
+        length,
+        changed: 0,
+        etag: Vec::new(),
     }
+    .into()
+}
+
+fn opened(file: u64, length: Option<u64>, from: u64) -> ask::Answering {
+    Opened {
+        file,
+        sized: length.is_some(),
+        length: length.unwrap_or(0),
+        changed: 0,
+        etag: Vec::new(),
+        from,
+    }
+    .into()
 }
 
 #[tokio::test(start_paused = true)]
@@ -512,22 +522,34 @@ async fn a_giver_that_sends_what_it_didnt_say_is_believed_no_further() {
     let gap = || Gap { length: 10 }.into();
     let no_gap = || Gap { length: 0 }.into();
     let endless = || Gap { length: u64::MAX }.into();
-    type Said = fn() -> get::Reading;
-    type Case = (Option<u64>, Vec<Said>, u64, Result<bool, NotGot>);
+    type Said = fn() -> ask::Reading;
+    type Case = (Answering, Vec<Said>, u64, Result<bool, NotGot>);
+    let unsized_: Answering = || opened(1, None, 0);
     let cases: [Case; 9] = [
-        (Some(20), vec![data, gap], 20, Ok(false)),
-        (None, vec![data, gap], 20, Ok(false)),
+        (|| opened(1, Some(20), 0), vec![data, gap], 20, Ok(false)),
+        (unsized_, vec![data, gap], 20, Ok(false)),
         // Less than it said is another file than it said.
-        (Some(30), vec![data, gap], 20, Ok(true)),
-        (Some(15), vec![data, data], 10, Err(NotGot::Fault)),
-        (Some(15), vec![data, gap], 10, Err(NotGot::Fault)),
-        (None, vec![data, no_data], 10, Err(NotGot::Fault)),
-        (None, vec![data, no_gap], 10, Err(NotGot::Fault)),
-        (None, vec![data, endless], 10, Err(NotGot::Fault)),
-        (None, vec![data; 200], 1000, Err(NotGot::TooLong)),
+        (|| opened(1, Some(30), 0), vec![data, gap], 20, Ok(true)),
+        (
+            || opened(1, Some(15), 0),
+            vec![data, data],
+            10,
+            Err(NotGot::Fault),
+        ),
+        (
+            || opened(1, Some(15), 0),
+            vec![data, gap],
+            10,
+            Err(NotGot::Fault),
+        ),
+        (unsized_, vec![data, no_data], 10, Err(NotGot::Fault)),
+        (unsized_, vec![data, no_gap], 10, Err(NotGot::Fault)),
+        (unsized_, vec![data, endless], 10, Err(NotGot::Fault)),
+        (unsized_, vec![data; 200], 1000, Err(NotGot::TooLong)),
     ];
-    for (length, said, comes, ends) in cases {
-        let (taker, _running, _session) = joined(hostile(length, said)).await;
+    for (opened, said, comes, ends) in cases {
+        let giver = says(vec![|| file(1, 20), opened], said);
+        let (taker, _running, _session) = joined_with(giver).await;
         let offer = Description::new([0; 16], "");
         let most = if comes == 1000 { 1000 } else { NO_LIMIT };
         let getting = taker.get(&offer, &at("a"), Want::Whole, most);
@@ -540,5 +562,50 @@ async fn a_giver_that_sends_what_it_didnt_say_is_believed_no_further() {
             }
         };
         assert_eq!((getting.at(), ended), (comes, ends));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_giver_that_answers_something_else_is_not_believed() {
+    let whole = Want::Whole;
+    let etag = |bytes: &[u8]| crate::Etag(bytes.to_vec());
+    let rest = |of: &[u8], from| Want::Rest {
+        etag: etag(of),
+        from,
+    };
+    let (one, had): (Answering, Answering) = (|| file(1, 20), || files::Had { file: 1 }.into());
+    let from_5: Answering = || opened(1, Some(20), 5);
+    let same: Answering = || files::Same { file: 1, first: 1 }.into();
+    let done: Answering = || ask::Answering::Done;
+    let another: Answering = || opened(2, Some(20), 0);
+    let had_another: Answering = || files::Had { file: 2 }.into();
+    let cases: [(Vec<Answering>, Want, Result<u64, NotGot>); 13] = [
+        (vec![one, from_5], rest(b"", 5), Ok(5)),
+        (vec![one, from_5], rest(b"", 6), Err(NotGot::Fault)),
+        (vec![one, from_5], rest(b"x", 5), Err(NotGot::Changed)),
+        (vec![one, from_5], whole.clone(), Err(NotGot::Fault)),
+        (
+            vec![one, from_5],
+            Want::Unless(etag(b"x")),
+            Err(NotGot::Fault),
+        ),
+        (vec![one, had], whole.clone(), Err(NotGot::Fault)),
+        (vec![one, had], rest(b"", 20), Ok(20)),
+        (vec![one, had], rest(b"x", 20), Err(NotGot::Changed)),
+        (vec![one, had_another], rest(b"", 20), Err(NotGot::Fault)),
+        (
+            vec![one, had_another],
+            Want::Unless(etag(b"")),
+            Err(NotGot::Fault),
+        ),
+        (vec![one, another], whole.clone(), Err(NotGot::Fault)),
+        (vec![one, same], whole.clone(), Err(NotGot::Fault)),
+        (vec![done], whole, Err(NotGot::Fault)),
+    ];
+    for (n, (answers, want, ends)) in cases.into_iter().enumerate() {
+        let (taker, _running, _session) = joined_with(says(answers, vec![])).await;
+        let offer = Description::new([0; 16], "");
+        let got = within(taker.get(&offer, &at("a"), want, 100)).await;
+        assert_eq!(got.map(|got| got.at()), ends, "{n}");
     }
 }

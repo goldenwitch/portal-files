@@ -4,12 +4,12 @@
 use std::fmt;
 use std::time::SystemTime;
 
-use contracts_behaviors::typed::{Awaited, End, Next};
-use contracts_behaviors::{ConversationId, Refusal, Session};
+use contracts_behaviors::Session;
 
 use crate::address::shown;
+use crate::answer::{Answer, NoAnswer};
 use crate::description::Id;
-use crate::files::{Get, get};
+use crate::files::{Ask, Have, Start, ask};
 use crate::taker::{Etag, TakerKinds, time};
 
 /// What is wanted of a file.
@@ -27,7 +27,7 @@ pub enum Want {
 /// The next of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {
-    /// Its next bytes, 65,536 at most.
+    /// Its next bytes, 16,384 at most.
     Data(Vec<u8>),
     /// This many bytes can't be read by the giver. What comes next is after them.
     Gap(u64),
@@ -35,9 +35,7 @@ pub enum Piece {
 
 /// A file that is being got. Dropping it stops the giver sending more.
 pub struct Getting<S: Session> {
-    kinds: TakerKinds<S>,
-    id: ConversationId,
-    pieces: Awaited<get::Received>,
+    answer: Answer<S>,
     length: Option<u64>,
     changed: Option<SystemTime>,
     etag: Etag,
@@ -55,56 +53,81 @@ impl<S: Session> Getting<S> {
         want: Want,
         most: u64,
     ) -> Result<Self, NotGot> {
-        let (mut unless, mut only, mut at) = (Vec::new(), Vec::new(), 0);
-        match want {
-            Want::Whole => {}
-            Want::Unless(etag) => unless = etag.0,
-            Want::Rest { etag, from } => (only, at) = (etag.0, from),
-        }
-        let asked = Get {
-            offer,
-            address,
-            unless,
-            only,
-            from: at,
+        let have = match &want {
+            Want::Whole => None,
+            Want::Unless(etag) => Some((etag, u64::MAX)),
+            Want::Rest { etag, from } => Some((etag, *from)),
         };
-        let pieces = kinds.get.open_awaited_when_room(asked, ()).await;
-        let pieces = pieces.map_err(|refusal| match refusal {
-            Refusal::SessionOver | Refusal::Closed => NotGot::Lost,
-            _ => NotGot::Fault,
-        })?;
+        let mut said = vec![
+            Start {
+                address: address.clone(),
+            }
+            .into(),
+        ];
+        if let Some((etag, from)) = have {
+            let etag = etag.0.clone();
+            said.push(
+                Have {
+                    address,
+                    etag,
+                    from,
+                }
+                .into(),
+            );
+        }
+        let ask = Ask {
+            offer,
+            levels: 0,
+            contents: true,
+            entries: 1,
+            bytes: most,
+        };
+        let mut answer = Answer::to(kinds, ask, said).await?;
+        let file = match answer.next().await? {
+            ask::Received::File(file) => file,
+            ask::Received::Folder(_) | ask::Received::Other(_) => return Err(NotGot::NotAFile),
+            ask::Received::Absent(_) => return Err(NotGot::Absent),
+            ask::Received::Unread(it) => return Err(NotGot::Unreadable(shown(&it.reason))),
+            said => return Err(NotGot::from(said)),
+        };
         let mut getting = Self {
-            kinds,
-            id: pieces.id(),
-            pieces,
-            length: None,
-            changed: None,
-            etag: Etag(Vec::new()),
-            at,
+            answer,
+            length: Some(file.length),
+            changed: time(file.changed.cast_signed()),
+            etag: Etag(file.etag),
+            at: 0,
             most,
             ended: None,
         };
-        let opened = match getting.said().await? {
-            get::Received::Opened(opened) => opened,
-            get::Received::Same => return Err(NotGot::Same),
-            get::Received::Changed => return Err(NotGot::Changed),
-            said => return Err(NotGot::from(said)),
-        };
-        getting.length = opened.sized.then_some(opened.length);
+        match (getting.answer.next().await?, want) {
+            (ask::Received::Opened(opened), want) if opened.file == file.entry => {
+                getting.length = opened.sized.then_some(opened.length);
+                getting.changed = time(opened.changed.cast_signed());
+                getting.etag = Etag(opened.etag);
+                getting.at = opened.from;
+                match want {
+                    Want::Rest { etag, .. } if etag != getting.etag => return Err(NotGot::Changed),
+                    Want::Rest { from, .. } if from == getting.at => {}
+                    Want::Whole | Want::Unless(_) if getting.at == 0 => {}
+                    _ => return Err(NotGot::Fault),
+                }
+            }
+            (ask::Received::Had(had), Want::Unless(_)) if had.file == file.entry => {
+                return Err(NotGot::Same);
+            }
+            (ask::Received::Had(had), Want::Rest { etag, from }) if had.file == file.entry => {
+                if etag != getting.etag || from != file.length {
+                    return Err(NotGot::Changed);
+                }
+                getting.at = from;
+                getting.ended = Some(Ok(false));
+            }
+            (said, _) => return Err(NotGot::from(said)),
+        }
         if getting.length.is_some_and(|length| length > most) {
             return Err(NotGot::TooLong);
         }
-        getting.changed = time(opened.changed.cast_signed());
-        getting.etag = Etag(opened.etag);
         Ok(getting)
-    }
-
-    async fn said(&mut self) -> Result<get::Received, NotGot> {
-        match self.pieces.next().await {
-            Next::Received(said) => Ok(said),
-            Next::End(End::Lost) => Err(NotGot::Lost),
-            Next::End(_) => Err(NotGot::Fault),
-        }
     }
 
     /// How many bytes the whole file has; none if the giver can't tell before it has sent it.
@@ -143,22 +166,22 @@ impl<S: Session> Getting<S> {
         let next = self.take().await;
         if let Err(why) = &next {
             self.ended = Some(Err(why.clone()));
-            self.stop();
+            self.answer.stop();
         }
         next
     }
 
     async fn take(&mut self) -> Result<Option<Piece>, NotGot> {
-        let (piece, length) = match self.said().await? {
-            get::Received::Data(it) => {
+        let (piece, length) = match self.answer.next().await? {
+            ask::Received::Data(it) => {
                 let length = it.data.len() as u64;
                 (Piece::Data(it.data), length)
             }
-            get::Received::Gap(it) => (Piece::Gap(it.length), it.length),
-            get::Received::Whole(it) => {
+            ask::Received::Gap(it) => (Piece::Gap(it.length), it.length),
+            ask::Received::Whole(it) => {
                 // A giver that sent less than it said has another file by now, whatever it says.
                 let short = self.length.is_some_and(|length| self.at < length);
-                self.ended = Some(Ok(it.changed || short));
+                self.ended = Some(Ok(it.altered || short));
                 return Ok(None);
             }
             said => return Err(NotGot::from(said)),
@@ -179,17 +202,6 @@ impl<S: Session> Getting<S> {
     #[must_use]
     pub fn was_changed(&self) -> bool {
         matches!(self.ended, Some(Ok(true)))
-    }
-
-    fn stop(&self) {
-        // It is refused where the conversation has ended, which is as well.
-        let _ = self.kinds.cancel(self.id, "");
-    }
-}
-
-impl<S: Session> Drop for Getting<S> {
-    fn drop(&mut self) {
-        self.stop();
     }
 }
 
@@ -216,13 +228,26 @@ pub enum NotGot {
     Fault,
 }
 
-impl From<get::Received> for NotGot {
-    fn from(said: get::Received) -> Self {
+impl From<NoAnswer> for NotGot {
+    fn from(why: NoAnswer) -> Self {
+        match why {
+            NoAnswer::Lost => Self::Lost,
+            NoAnswer::Fault => Self::Fault,
+        }
+    }
+}
+
+impl From<ask::Received> for NotGot {
+    fn from(said: ask::Received) -> Self {
+        let not = |gone, reason: &str| match gone {
+            true => Self::Absent,
+            false => Self::Unreadable(shown(reason)),
+        };
         match said {
-            get::Received::Unoffered => Self::Unoffered,
-            get::Received::Absent => Self::Absent,
-            get::Received::NotFile => Self::NotAFile,
-            get::Received::Unreadable(it) => Self::Unreadable(shown(&it.reason)),
+            ask::Received::Unopened(it) => not(it.gone, &it.reason),
+            ask::Received::Broken(it) => not(it.gone, &it.reason),
+            ask::Received::Unoffered => Self::Unoffered,
+            ask::Received::TooLong => Self::TooLong,
             _ => Self::Fault,
         }
     }

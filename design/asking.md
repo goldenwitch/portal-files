@@ -31,25 +31,26 @@ answering = giver:Folder(entry u64, under u64, name bytes 1024, link bool) answe
           / giver:Absent(under u64, name bytes 1024) answering
           / giver:Unread(under u64, name bytes 1024, link bool, reason text 1024) answering
           / giver:Listed(folder u64) answering
-          / giver:Cut(folder u64, reason text 1024) answering
+          / giver:Cut(folder u64, gone bool, reason text 1024) answering
           / giver:Opened(file u64, sized bool, length u64, changed u64, etag bytes 64, from u64) reading
           / giver:Had(file u64) answering
           / giver:Same(file u64, first u64) answering
-          / giver:Unopened(file u64, reason text 1024) answering
+          / giver:Unopened(file u64, gone bool, reason text 1024) answering
           / giver:Done / giver:TooMany / giver:TooLong / giver:Unoffered
 
-reading = giver:Data(data bytes 65536) reading
+reading = giver:Data(data bytes 16384) reading
         / giver:Gap(length u64) reading
         / giver:Whole(altered bool) answering
-        / giver:Broken(reason text 1024) answering
+        / giver:Broken(gone bool, reason text 1024) answering
         / giver:TooLong / giver:Unoffered
 
-limit ask 8
+limit ask 16
+pace ask giver 256
 cancel ask taker 0
 ```
 
 An address is the names from the offer down, with a slash between each two, and is empty for the offer itself. A name is any bytes but a
-slash and a zero, and is not `.` or `..`. A time is nanoseconds from the start of 1970 in UTC, as 64-bit two's complement. A reason is
+slash and a zero, and is not `.` or `..`. `gone` says that something isn't there any more, and otherwise it can't be read. A time is nanoseconds from the start of 1970 in UTC, as 64-bit two's complement. A reason is
 for a person to read.
 
 ### What the taker sends
@@ -58,7 +59,8 @@ for a person to read.
   `entries` and `bytes` are the most to
   send of each: `entries` counts the messages that have a name, and `bytes` what is in `Data`.
 - **`Start`:** a place to start at.
-- **`Have`:** the taker has the file at this address, with this etag, as far as the byte numbered `from`.
+- **`Have`:** the taker has the file at this address, with this etag, as far as the byte numbered `from`. That is the largest `u64` for all of
+  it, however long.
 - **`Go`:** the ask is complete.
 
 ### The entries that the giver sends
@@ -102,8 +104,8 @@ After `Opened` come **`Data`**, the next bytes, and **`Gap`**, this many bytes t
 - **`TooMany`** or **`TooLong`:** there is more than `entries` or `bytes` allow.
 - **`Unoffered`:** there is no such offer now.
 
-The conversation has no `pace`. That counts messages, so many small files would wait for the other computer again and again. Portal bounds each
-stream by its bytes, and Portal Contracts holds one message of a conversation at a time, so a slow taker slows the giver.
+The `pace` lets the giver send 256 messages more than the taker has taken, which is about 4 MB of a file at most. Without one, a giver would
+read as fast as its disk can, and hold in memory all that the connection hasn't carried yet.
 
 ## What the giver does
 

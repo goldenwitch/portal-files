@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use contracts_behaviors::typed::stock;
 use contracts_behaviors::{Contracted, Session, Unbound};
-use portal_files::{Folder, Giver, Offer, Taker};
+use portal_files::{Folder, Giver, Offer, Taker, TakerContext};
 
 use crate::sharing::{self, Offered, offers};
 
@@ -13,7 +13,7 @@ use crate::sharing::{self, Offered, offers};
 pub struct Owner<S: Session> {
     pub giver: Giver,
     pub offers: Arc<Mutex<Vec<Offer>>>,
-    pub running: sharing::owner::Running<S>,
+    pub running: sharing::owner::Running<S, TakerContext>,
 }
 
 impl<S: Session> Owner<S> {

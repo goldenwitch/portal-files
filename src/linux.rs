@@ -52,6 +52,15 @@ fn why(error: Errno) -> String {
 }
 
 impl Tree for Root {
+    fn look(&self, address: &Address) -> (bool, Is) {
+        let address = address.as_bytes();
+        let itself = open_in(&self.0, address, OFlags::PATH.union(OFlags::NOFOLLOW));
+        let link = itself
+            .and_then(rustix::fs::fstat)
+            .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Symlink);
+        (link, led(&self.0, address))
+    }
+
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         let not = |error| match error {
             // Either what is there is no folder, or something on the way isn't, and then nothing is there.
@@ -192,12 +201,16 @@ impl Listed {
             address.push(b'/');
         }
         address.extend(name);
-        let led = open_in(&self.root, &address, OFlags::PATH).and_then(rustix::fs::fstat);
-        match led {
-            Ok(stat) => is(&stat),
-            Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Is::Astray,
-            Err(error) => Is::Unread(why(error)),
-        }
+        led(&self.root, &address)
+    }
+}
+
+/// What `address` leads to.
+fn led(root: &OwnedFd, address: &[u8]) -> Is {
+    match open_in(root, address, OFlags::PATH).and_then(rustix::fs::fstat) {
+        Ok(stat) => is(&stat),
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Is::Astray,
+        Err(error) => Is::Unread(why(error)),
     }
 }
 
@@ -221,6 +234,7 @@ fn state(stat: &Stat) -> State {
         length,
         changed,
         etag: etag.map(u64::to_le_bytes).concat(),
+        disk: stat.st_dev,
     }
 }
 

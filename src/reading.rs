@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! Gives a file's contents, past what can't be read of it.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use crate::tree::{Contents, State};
 
-use contracts_behaviors::Failed;
-use contracts_behaviors::typed::{Answer, Source};
-
-use crate::address::Address;
-use crate::files::{Data, Gap, Get, Opened, Unreadable, Whole, get};
-use crate::giver::{Asked, cut};
-use crate::tree::{Contents, NotOpened, State, Tree};
-
-/// The most bytes in one message: `files.contract`'s size for them.
+/// The most bytes that are read at once.
 const PIECE: usize = 65536;
 
 /// What is tried by itself where more couldn't be read: a disk's own sector, on most.
@@ -20,107 +12,19 @@ const BLOCK: u64 = 4096;
 /// How much in a row can't be read before the disk is taken to have stopped answering.
 const STOPPED: u64 = 16 << 20;
 
-/// One request for a file, and the file once it is open.
-#[derive(Default)]
-pub struct Opening {
-    asked: Asked,
-    wanted: Mutex<Option<Wanted>>,
-    file: Mutex<Option<Reader>>,
-}
-
-struct Wanted {
-    /// None where what was asked for is no address.
-    address: Option<Address>,
-    unless: Vec<u8>,
-    only: Vec<u8>,
-    from: u64,
-}
-
-/// What is in `held`, which is left empty.
-fn taken<T>(held: &Mutex<Option<T>>) -> Option<T> {
-    held.lock().unwrap_or_else(PoisonError::into_inner).take()
-}
-
-impl Opening {
-    pub(crate) fn new(asked: Asked, get: &Get) -> Self {
-        let wanted = Wanted {
-            address: Address::read(get.address.clone()),
-            unless: get.unless.clone(),
-            only: get.only.clone(),
-            from: get.from,
-        };
-        Self {
-            asked,
-            wanted: Mutex::new(Some(wanted)),
-            file: Mutex::new(None),
-        }
-    }
-}
-
-impl Source<get::Opening> for Arc<Opening> {
-    fn next(&mut self) -> Answer<'_, get::Opening> {
-        Box::pin(async move {
-            let wanted = taken(&self.wanted).ok_or_else(Failed::default)?;
-            Ok(
-                match self.asked.read(move |tree| open(tree, &wanted)).await {
-                    None => get::Opening::Unoffered,
-                    Some(opened) => match opened? {
-                        Ok((reader, opened)) => {
-                            *self.file.lock().unwrap_or_else(PoisonError::into_inner) =
-                                Some(reader);
-                            opened.into()
-                        }
-                        Err(not) => not,
-                    },
-                },
-            )
-        })
-    }
-}
-
-fn unreadable(why: &str) -> Unreadable {
-    Unreadable { reason: cut(why) }
-}
-
-fn open(tree: &dyn Tree, wanted: &Wanted) -> Result<(Reader, Opened), get::Opening> {
-    let address = wanted.address.as_ref().ok_or(get::Opening::Absent)?;
-    let file = tree.read(address).map_err(|not| match not {
-        NotOpened::Absent => get::Opening::Absent,
-        NotOpened::Other => get::Opening::NotFile,
-        NotOpened::Unreadable(why) => unreadable(&why).into(),
-    })?;
-    let state = file.state().map_err(|why| unreadable(&why))?;
-    if state.etag == wanted.unless {
-        return Err(get::Opening::Same);
-    }
-    if !wanted.only.is_empty() && state.etag != wanted.only {
-        return Err(get::Opening::Changed);
-    }
-    if state.length > 0 && wanted.from > state.length {
-        return Err(get::Opening::Changed);
-    }
-    let mut reader = Reader {
-        length: (state.length > 0).then_some(state.length),
-        file,
-        state,
-        first: None,
-        at: wanted.from,
-        in_a_row: 0,
-    };
-    if wanted.from == 0 {
-        reader.read_first();
-    }
-    let opened = Opened {
-        sized: reader.length.is_some(),
-        length: reader.length.unwrap_or(0),
-        changed: reader.state.changed.cast_unsigned(),
-        etag: reader.state.etag.clone(),
-    };
-    Ok((reader, opened))
+/// The next of a file.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Read {
+    Data(Vec<u8>),
+    Gap(u64),
+    /// Its end, and whether it was changed since it was opened.
+    Whole(bool),
+    /// No more of it can be read, and why; none where it isn't there any more.
+    Broken(Option<String>),
 }
 
 /// A file as it is read, a piece at a time.
-struct Reader {
+pub(crate) struct Reader {
     file: Box<dyn Contents>,
     /// How it was as it was opened.
     state: State,
@@ -134,6 +38,32 @@ struct Reader {
 }
 
 impl Reader {
+    /// To read a file that is open, and is as `state` says, from the byte numbered `from`.
+    pub(crate) fn new(file: Box<dyn Contents>, state: State, from: u64) -> Self {
+        let mut reader = Self {
+            length: (state.length > 0).then_some(state.length),
+            file,
+            state,
+            first: None,
+            at: from,
+            in_a_row: 0,
+        };
+        if from == 0 {
+            reader.read_first();
+        }
+        reader
+    }
+
+    /// How the file was as it was opened.
+    pub(crate) fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// How long it is; none where that can't be told.
+    pub(crate) fn length(&self) -> Option<u64> {
+        self.length
+    }
+
     /// Reads a file's start, to tell how long one that ends within it is. The kernel's own files, such as those in
     /// `/proc` and `/sys`, say a wrong length.
     fn read_first(&mut self) {
@@ -158,17 +88,18 @@ impl Reader {
         self.first = Some(data);
     }
 
-    fn next(&mut self) -> get::Reading {
+    /// The next of it. At its end, or once it is broken, this isn't asked again.
+    pub(crate) fn next(&mut self) -> Read {
         let next = self.read_next();
         // Looked at after it was read, so that nothing that was written since it was moved is given.
         if self.file.still_there() {
             next
         } else {
-            get::Reading::Absent
+            Read::Broken(None)
         }
     }
 
-    fn read_next(&mut self) -> get::Reading {
+    fn read_next(&mut self) -> Read {
         let piece = match self.first.take() {
             Some(data) => Ok(data),
             None => self.piece(),
@@ -176,19 +107,19 @@ impl Reader {
         match piece {
             Ok(data) if data.is_empty() => {
                 let same = self.file.state().is_ok_and(|now| now == self.state);
-                Whole { changed: !same }.into()
+                Read::Whole(!same)
             }
             Ok(data) => {
                 self.at += data.len() as u64;
                 self.in_a_row = 0;
-                Data { data }.into()
+                Read::Data(data)
             }
-            Err(why) if self.in_a_row >= STOPPED => unreadable(&why).into(),
+            Err(why) if self.in_a_row >= STOPPED => Read::Broken(Some(why)),
             Err(_) => {
                 let length = self.gap();
                 self.at = self.at.saturating_add(length);
                 self.in_a_row += length;
-                Gap { length }.into()
+                Read::Gap(length)
             }
         }
     }
@@ -231,38 +162,5 @@ impl Reader {
             .step_by(BLOCK as usize)
             .find(|at| self.read(BLOCK as usize, *at).is_ok());
         good.unwrap_or(end) - self.at
-    }
-}
-
-/// Gives a file that is open, as fast as the taker takes it.
-pub(crate) struct Reading {
-    asked: Asked,
-    reader: Option<Reader>,
-}
-
-impl Reading {
-    pub(crate) fn of(opening: &Opening) -> Self {
-        Self {
-            asked: opening.asked.clone(),
-            reader: taken(&opening.file),
-        }
-    }
-}
-
-impl Source<get::Reading> for Reading {
-    fn next(&mut self) -> Answer<'_, get::Reading> {
-        Box::pin(async move {
-            let mut reader = self.reader.take().ok_or_else(Failed::default)?;
-            let read = self.asked.read(move |_| {
-                let next = reader.next();
-                (reader, next)
-            });
-            let Some(read) = read.await else {
-                return Ok(get::Reading::Unoffered);
-            };
-            let (reader, next) = read?;
-            self.reader = Some(reader);
-            Ok(next)
-        })
     }
 }

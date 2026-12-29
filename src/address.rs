@@ -101,6 +101,11 @@ impl Address {
         (self.0.len() <= ADDRESS).then(|| self.0.clone())
     }
 
+    /// How many bytes it takes, one of its own included.
+    pub(crate) fn size(&self) -> usize {
+        self.0.len() + 1
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn as_bytes(&self) -> &[u8] {
         &self.0

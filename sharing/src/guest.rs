@@ -3,7 +3,7 @@
 
 use contracts_behaviors::typed::Next;
 use contracts_behaviors::{Contracted, Session, Unbound};
-use portal_files::{Description, Giver, Taker};
+use portal_files::{Description, Giver, Taker, TakerContext};
 
 use crate::sharing::{self, Ask, offers};
 
@@ -11,7 +11,7 @@ use crate::sharing::{self, Ask, offers};
 pub struct Guest<S: Session> {
     pub taker: Taker<S>,
     pub giver: Giver,
-    pub running: sharing::guest::Running<S>,
+    pub running: sharing::guest::Running<S, (), TakerContext>,
 }
 
 impl<S: Session> Guest<S> {
