@@ -20,7 +20,7 @@ when, they appear in all capitals, as shown here. The other words with a meaning
   to a person, use it, and tell without asking for anything more:
   - what it is called, and whether it is a folder or the contents of one file
   - which verbs it allows, and whether a change to it can be undone
-  - how long the contents are and when they were last changed, where that is known
+  - how long the contents are, when they were last changed and their etag, where those are known
   - whether a get that was cut off can go on from where it stopped
 - **A description is what was so when it was made.** The giver checks each request against the offer as it is then.
 - **The verbs are get, put and delete,** as Rescue's are. A get of a folder gives what is in it. An offer says which of
@@ -28,7 +28,8 @@ when, they appear in all capitals, as shown here. The other words with a meaning
 - **An address is an offer and the names below it,** the same whatever system either computer runs. The library has its own
   model of files, and turns it into a system's form only where a file is read or written.
 - **An offered folder is the root** for every address and link in it.
-- **A change names the version that it replaces or deletes,** so nobody loses what they didn't see.
+- **An etag tells whether something is still as it was.** A get gives one with each file, and the taker sends it back to change
+  only what it saw, to go on with a copy only of the same contents, or not to get again what it has.
 - **A change can be undone and redone.** What it replaced or deleted is moved aside, and erased once the change is forgotten.
 - **An application attaches a journal and a keeper to a folder that it offers.** The journal records each change, and the keeper
   holds what was moved aside. Either can be the library's, in memory or in a folder on any computer, or the application's

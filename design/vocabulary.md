@@ -14,7 +14,9 @@
 - **Entry**: a file, a folder, a link, or something else that has a name in a folder.
 - **Link**: an entry that leads to a path, which is followed to what is there: a symbolic link, and on Windows a junction or
   a mounted volume too.
-- **Version**: the giver's mark for an entry as it was at one moment. A file whose contents have changed has another.
+- **Etag**: the giver's mark for a file as it was at one moment, as in HTTP
+  ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#name-etag)). A file whose contents have changed has another. The taker can
+  only compare it with another of the same file's, and send it back.
 - **Copy**: the work of sending one file or one folder from either computer to the other. It lasts until all of it has
   arrived or it ends early. What arrives is a file or a folder, and not "a copy".
 - **Gap**: a part of a file that couldn't be read, known by where it is and how long.
