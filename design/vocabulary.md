@@ -5,6 +5,8 @@
 - **Other computer**: in a journey, the one that the person isn't using.
 - **Offer**: a file or a folder that one computer lets the other use. It says whether files can be
   got from it, put in it and deleted from it, and whether changes to it can be forgotten.
+- **Description**: what an application sends the other side to tell it of an offer: enough to show it to a person, decide
+  about it and use it.
 - **Giver** and **taker**: the side that made an offer, and the side that uses it. Each side is the giver of its own offers
   and the taker of the other's.
 - **Address**: what is meant in an offer, as the names from the offer down to it. It is the same whatever system either

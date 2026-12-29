@@ -15,6 +15,14 @@ when, they appear in all capitals, as shown here. The other words with a meaning
 
 - **Both sides are the same.** Each offers files and folders, and uses what the other offers. The contract is for
   one direction, and an application includes it twice, once for each.
+- **The application tells the other side what is offered,** when and how it likes. The library gives it a description of each
+  offer to send, which is the same type for a folder, a file, a disk or a download. From it, the other side can show the offer
+  to a person, use it, and tell without asking for anything more:
+  - what it is called, and whether it is a folder or the contents of one file
+  - which verbs it allows, and whether a change to it can be undone
+  - how long the contents are and when they were last changed, where that is known
+  - whether a get that was cut off can go on from where it stopped
+- **A description is what was so when it was made.** The giver checks each request against the offer as it is then.
 - **The verbs are get, put and delete,** as Rescue's are. A get of a folder gives what is in it. An offer says which of
   them it allows.
 - **An address is an offer and the names below it,** the same whatever system either computer runs. The library has its own
