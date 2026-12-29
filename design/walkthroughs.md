@@ -21,8 +21,8 @@ both, the application is what the person sees, and the library is what it calls.
 ## In all of them
 
 - **The person stops a get:** the giver stops sending. What was saved stays, under a name that says it is incomplete.
-- **The person stops a put:** the list that it is in is not done, and the giver erases what it had written. If the
-  operations have begun, the list goes on to its end.
+- **The person stops a put:** the list that it is in is not done, and the giver erases what it had written. If the operations have
+  begun, the application chooses whether the list is finished or reversed, or asks the person.
 - **The connection is lost, and the session goes on:** what is under way waits, and goes on when it is back.
 - **The session ends:** each get ends, and so does each list whose operations haven't begun. If the person had asked for
   a change, they don't know yet whether it was made. In the next session, their application asks for the outcome, by the

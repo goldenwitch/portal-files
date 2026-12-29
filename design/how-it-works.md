@@ -67,8 +67,8 @@ computer that made it is the **giver**, and the one that uses it is the **taker*
 - The giver can get the files for several lists at once. It does the operations of one list at a time in each journal.
   When it moves or deletes a folder, it first ends each other list that is getting a file for that folder, and that list
   is not done.
-- The taker can stop a request. If the giver hasn't begun the operations, the list is not done. Once it has, it goes on
-  to the end.
+- The taker's application can stop a request. If the giver hasn't begun the operations, the list is not done. If it has, the
+  application says whether the giver finishes the list or reverses it. Once the list is recorded as done, it can be undone.
 - The giver's application can ask for changes in the folder in the same way, in the name of a person at that computer.
 
 ## Outcomes
