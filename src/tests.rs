@@ -561,6 +561,20 @@ async fn a_name_that_would_lead_elsewhere_ends_the_listing() {
     let (taker, _running, _session) = joined_with(says(vec![], vec![])).await;
     let came = names(&taker, &offer, &Address::offer()).await;
     assert_eq!(came, (vec![], Some(NotListed::Fault)));
+    let unread: Said = || {
+        let (under, name, link, reason) = (0, Vec::new(), false, "bad".to_owned());
+        files::Unread {
+            under,
+            name,
+            link,
+            reason,
+        }
+        .into()
+    };
+    let (taker, _running, _session) = joined_with(says(vec![unread], vec![])).await;
+    let came = names(&taker, &offer, &Address::offer()).await;
+    let why = NotListed::Unreadable("bad".to_owned());
+    assert_eq!(came, (vec![], Some(why)));
 }
 
 #[tokio::test(start_paused = true)]

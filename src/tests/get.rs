@@ -199,7 +199,7 @@ impl Setting {
 /// What comes, with zeros for gaps, and where those are; and how it ends.
 async fn all(getting: &mut Getting<Memory>) -> (Vec<u8>, Vec<Range<u64>>, Result<(), NotGot>) {
     let (mut all, mut gaps) = (Vec::new(), Vec::<Range<u64>>::new());
-    loop {
+    for _ in 0..10_000 {
         let from = getting.at();
         match within(getting.next()).await {
             Ok(Some(Piece::Data(data))) => {
@@ -217,6 +217,7 @@ async fn all(getting: &mut Getting<Memory>) -> (Vec<u8>, Vec<Range<u64>>, Result
             Err(why) => return (all, gaps, Err(why)),
         }
     }
+    panic!("it comes in pieces without end");
 }
 
 const NO_LIMIT: u64 = u64::MAX;

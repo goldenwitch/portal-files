@@ -253,6 +253,25 @@ mod tests {
     }
 
     #[test]
+    fn what_is_at_an_address_says_whether_that_is_a_link() {
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(folder.path().join("file"), "1").expect("written");
+        for (name, to) in [("link", "file"), ("nowhere", "gone")] {
+            std::os::unix::fs::symlink(to, folder.path().join(name)).expect("linked");
+        }
+        let root = Root::open(folder.path()).expect("a folder");
+        let look = |address: &str| {
+            let (link, is) = root.look(&Address::read(address.into()).expect("an address"));
+            (link, matches!(is, Is::File(_)), is == Is::Astray)
+        };
+        assert_eq!(look("file"), (false, true, false));
+        assert_eq!(look("link"), (true, true, false));
+        assert_eq!(look("nowhere"), (true, false, true));
+        assert_eq!(look("gone"), (false, false, true));
+        assert_eq!(root.look(&Address::offer()), (false, Is::Folder));
+    }
+
+    #[test]
     fn a_reason_is_in_words() {
         assert_eq!(why(Errno::ACCESS), "Permission denied");
     }

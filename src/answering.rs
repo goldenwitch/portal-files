@@ -26,6 +26,9 @@ const REMEMBERED: usize = 64 << 20;
 /// How many files that came whole are remembered.
 const WHOLE: usize = 100_000;
 
+/// How many steps the giver takes to the next message at most, unless there is an error in this library.
+const STEPS: usize = 10;
+
 /// The most bytes of a file in one message, of a reason, and of a name: `files.contract`'s sizes for them.
 const DATA: usize = 16384;
 const REASON: usize = 1024;
@@ -42,7 +45,7 @@ pub(crate) fn bind(asked: impl Fn(Id) -> Asked + Send + Sync + 'static) -> ask::
     ask::Giver::new(ask::GiverSources {
         context: move |ask: &Ask| Asking {
             asked: asked(ask.offer),
-            walk: Mutex::new(Some(Walk::new(ask, REMEMBERED))),
+            walk: Mutex::new(Some(Walk::new(ask, REMEMBERED, WHOLE))),
         },
         answering: |asking: Arc<Asking>, _| Entered(asking),
         reading: |asking: Arc<Asking>, _| Opened(asking),
@@ -101,7 +104,9 @@ impl Source<ask::Answering> for Entered {
                 return Ok(ready);
             }
             let next = self.0.next(Walk::answer).await?;
-            Ok(next.unwrap_or(ask::Answering::Unoffered))
+            next.map_or(Ok(ask::Answering::Unoffered), |next| {
+                next.ok_or_else(Failed::default)
+            })
         })
     }
 }
@@ -148,6 +153,7 @@ struct Walk {
     data: VecDeque<u8>,
     /// The files that came whole, by their disk and etag.
     whole: HashMap<(u64, Vec<u8>), u64>,
+    room_for_whole: usize,
 }
 
 /// A folder to go into.
@@ -168,8 +174,9 @@ struct Within {
 }
 
 impl Walk {
-    /// To remember `room` bytes at most of what the taker has, and as many of the folders to go into.
-    fn new(ask: &Ask, room: usize) -> Self {
+    /// To remember `room` bytes at most of what the taker has, as many of the folders to go into, and `whole` files that came
+    /// whole.
+    fn new(ask: &Ask, room: usize, whole: usize) -> Self {
         Self {
             levels: ask.levels,
             contents: ask.contents,
@@ -187,6 +194,7 @@ impl Walk {
             file: None,
             data: VecDeque::new(),
             whole: HashMap::new(),
+            room_for_whole: whole,
         }
     }
 
@@ -210,34 +218,37 @@ impl Walk {
         }
     }
 
-    /// The next message that isn't in a file.
-    fn answer(&mut self, tree: &dyn Tree) -> ask::Answering {
-        loop {
-            if let Some(ready) = self.ready.pop_front() {
-                return ready;
-            }
-            if !self.starts.is_empty() {
-                self.look(tree);
-            } else if let Some(mut within) = self.folder.take_if(|within| within.reads_on()) {
-                self.enter(&mut within);
-                self.folder = Some(within);
-            } else if let Some((file, address)) = self.files.pop_front() {
-                return self.open(tree, file, &address);
-            } else if let Some(within) = &mut self.folder {
-                match within.ended.take() {
-                    Some(ended) => {
-                        self.folder = None;
-                        return ended;
-                    }
-                    None => within.left = TOGETHER,
-                }
-            } else if let Some(folder) = self.folders.pop() {
-                self.room_for_folders += folder.address.size();
-                self.folder = Some(Within::new(tree, folder));
-            } else {
-                return ask::Answering::Done;
-            }
+    /// The next message that isn't in a file. None is an error in this library, by which it gets no further.
+    fn answer(&mut self, tree: &dyn Tree) -> Option<ask::Answering> {
+        (0..STEPS).find_map(|_| self.step(tree))
+    }
+
+    /// Goes on by one step, and gives the next message if there is one by then.
+    fn step(&mut self, tree: &dyn Tree) -> Option<ask::Answering> {
+        if let Some(ready) = self.ready.pop_front() {
+            return Some(ready);
         }
+        if !self.starts.is_empty() {
+            self.look(tree);
+        } else if let Some(mut within) = self.folder.take_if(|within| within.reads_on()) {
+            self.enter(&mut within);
+            self.folder = Some(within);
+        } else if let Some((file, address)) = self.files.pop_front() {
+            return Some(self.open(tree, file, &address));
+        } else if let Some(within) = &mut self.folder {
+            let ended = within.ended.take();
+            if ended.is_some() {
+                self.folder = None;
+                return ended;
+            }
+            within.left = TOGETHER;
+        } else if let Some(folder) = self.folders.pop() {
+            self.room_for_folders += folder.address.size();
+            self.folder = Some(Within::new(tree, folder));
+        } else {
+            return Some(ask::Answering::Done);
+        }
+        None
     }
 
     /// Looks at the next places to start at.
@@ -254,9 +265,7 @@ impl Walk {
                 None => (Address::offer(), (false, Is::Astray)),
             };
             let name = Vec::new();
-            if !self.found(0, 0, address, Found { name, link, is }) {
-                return;
-            }
+            self.found(0, 0, address, Found { name, link, is });
         }
     }
 
@@ -295,17 +304,15 @@ impl Walk {
                 // One that is too long to send isn't gone into.
                 Err(_) => Address::offer(),
             };
-            if !self.found(under, level, address, found) {
-                return;
-            }
+            self.found(under, level, address, found);
         }
     }
 
-    /// Sends an entry, and says whether more may be sent.
-    fn found(&mut self, under: u64, level: u64, address: Address, found: Found) -> bool {
+    /// Sends an entry, or that there are too many, after which nothing else is sent.
+    fn found(&mut self, under: u64, level: u64, address: Address, found: Found) {
         let Some(entries) = self.entries.checked_sub(1) else {
             self.ready.push_back(ask::Answering::TooMany);
-            return false;
+            return;
         };
         self.entries = entries;
         let Found {
@@ -324,7 +331,7 @@ impl Walk {
                 if level < self.levels && (level == 0 || !link) {
                     let Some(room) = self.room_for_folders.checked_sub(address.size()) else {
                         self.ready.push_back(ask::Answering::TooMany);
-                        return false;
+                        return;
                     };
                     self.room_for_folders = room;
                     self.folders.push(Below {
@@ -370,7 +377,6 @@ impl Walk {
                 unread.into()
             }
         });
-        true
     }
 
     /// Opens a file, and says which of its contents come.
@@ -418,7 +424,7 @@ impl Walk {
     }
 
     fn came(&mut self, file: u64, state: &State) {
-        if self.whole.len() < WHOLE {
+        if self.whole.len() < self.room_for_whole {
             self.whole.insert((state.disk, state.etag.clone()), file);
         }
     }
@@ -644,7 +650,7 @@ mod tests {
                 _ => panic!("it isn't opened"),
             };
             let at = usize::try_from(at).unwrap();
-            if at >= end && end < data.len() {
+            if (end..data.len()).contains(&at) {
                 return Err("a bad sector".into());
             }
             let read = into.len().min(end.saturating_sub(at));
@@ -708,7 +714,7 @@ mod tests {
     fn answer(tree: &Made, mut walk: Walk) -> Vec<Said> {
         let mut all = Vec::new();
         loop {
-            let said = walk.answer(tree);
+            let said = walk.answer(tree).expect("it goes on");
             let opened = matches!(said, ask::Answering::Opened(_));
             let last = matches!(
                 said,
@@ -737,7 +743,7 @@ mod tests {
     }
 
     fn walk(ask: &Ask, starts: &[&str], haves: &[(&str, &str, u64)], room: usize) -> Walk {
-        let mut walk = Walk::new(ask, room);
+        let mut walk = Walk::new(ask, room, WHOLE);
         for start in starts {
             walk.start((*start).into());
         }
@@ -1042,6 +1048,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_file_that_came_whole_and_is_forgotten_comes_again() {
+        let tree = made(&[("a", file("a")), ("h/a", file("h")), ("h/b", file("h"))]);
+        for (whole, last) in [(2, "3 is 2"), (1, "3 from 0: h"), (0, "3 from 0: h")] {
+            let mut walk = Walk::new(&ask(0, true), REMEMBERED, whole);
+            for start in ["a", "h/a", "h/b"] {
+                walk.start(start.into());
+            }
+            assert_eq!(told(&answer(&tree, walk))[5..], [last, "done"], "{whole}");
+        }
+    }
+
     /// `length` files in one folder.
     struct Wide(usize);
 
@@ -1071,19 +1089,28 @@ mod tests {
     fn a_thousand_entries_come_before_what_is_in_the_files_among_them() {
         let mut walk = walk(&ask(1, true), &[""], &[], REMEMBERED);
         let tree = Wide(2500);
-        assert!(matches!(walk.answer(&tree), ask::Answering::Folder(_)));
+        assert!(matches!(
+            walk.answer(&tree),
+            Some(ask::Answering::Folder(_))
+        ));
         for together in [1000, 1000, 500] {
             for _ in 0..together {
                 let said = walk.answer(&tree);
-                assert!(matches!(said, ask::Answering::File(_)), "{said:?}");
+                assert!(matches!(said, Some(ask::Answering::File(_))), "{said:?}");
             }
             for _ in 0..together {
                 let said = walk.answer(&tree);
-                assert!(matches!(said, ask::Answering::Unopened(_)), "{said:?}");
+                assert!(
+                    matches!(said, Some(ask::Answering::Unopened(_))),
+                    "{said:?}"
+                );
             }
         }
-        assert!(matches!(walk.answer(&tree), ask::Answering::Listed(_)));
-        assert!(matches!(walk.answer(&tree), ask::Answering::Done));
+        assert!(matches!(
+            walk.answer(&tree),
+            Some(ask::Answering::Listed(_))
+        ));
+        assert!(matches!(walk.answer(&tree), Some(ask::Answering::Done)));
     }
 
     /// What a taker has of each file: its etag, and what came.
@@ -1146,6 +1173,7 @@ mod tests {
         };
         let mut whole = Has::new();
         let messages = asked(&whole).len();
+        assert_eq!(messages, 40);
         let bytes = take(asked(&whole), messages, &mut whole);
         assert_eq!(bytes, "one".len() + "two".len() + "both".len() + 40_000);
         for first in 0..=messages {
