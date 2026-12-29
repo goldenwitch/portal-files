@@ -8,6 +8,7 @@ Portal Files is a library, for applications that copy files between two computer
 
 - [The journeys](design/README.md): what people do with it, and how to tell that it worked.
 - [Vocabulary](design/vocabulary.md)
+- [Proposals](design/proposals): what is agreed before it is built.
 
 ## Develop it
 
