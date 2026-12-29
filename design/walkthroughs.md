@@ -44,11 +44,12 @@ both, the application is what the person sees, and the library is what it calls.
 ## Get a folder
 
 1. The person chooses a folder, and where to save it.
-2. The giver sends each entry with what is in it, and the library saves each as [one file](../docs/get-a-file.md) is saved.
+2. The library [asks](asking.md) for all of it at once. The giver sends each entry and what is in each file, and the library saves
+   each as [one file](../docs/get-a-file.md) is saved.
 3. At the end, the person sees what is missing, what has gaps, and what has another name here.
 
-- **It was cut off before:** the application looks through the folder, and gets each file that it doesn't have, that had
-  gaps, or that has another etag now.
+- **It was cut off before:** the application asks for the folder again, and the library says what it has. Only what is missing or
+  has another etag comes. The application chooses whether files with gaps are got again.
 - **The disk stops answering in one file:** the giver says that no more of it can be read, and goes on to the next.
 
 ## Put a new file

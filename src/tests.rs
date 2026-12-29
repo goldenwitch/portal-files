@@ -11,7 +11,7 @@ use contracts_portal::memory::Memory;
 mod get;
 mod save;
 
-use crate::files::{self, List, list};
+use crate::files::{self, Ask, Start, ask};
 use crate::tree::{Contents, Entries, Found, Is, NotOpened, Tree};
 use crate::{
     Address, Description, Entry, Folder, Giver, GiverBindings, Listing, NotListed, Taker, What,
@@ -25,6 +25,10 @@ struct Failing {
 }
 
 impl Tree for Failing {
+    fn look(&self, _: &Address) -> (bool, Is) {
+        (false, Is::Folder)
+    }
+
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
         Err(NotOpened::Other)
     }
@@ -203,7 +207,7 @@ async fn a_folder_comes_a_page_at_a_time_and_whole_only_as_far_as_was_asked() {
         let entries = within(listing.expect("asked").whole(most)).await;
         assert_eq!(entries.map(|entries| entries.len()), whole);
         idle().await;
-        assert!(read.load(Ordering::SeqCst) < most + 300);
+        assert!(read.load(Ordering::SeqCst) < most + 400);
     }
 }
 
@@ -239,6 +243,10 @@ async fn a_page_that_was_not_waited_for_is_in_the_next() {
 struct Slow(Arc<AtomicBool>);
 
 impl Tree for Slow {
+    fn look(&self, _: &Address) -> (bool, Is) {
+        (false, Is::Folder)
+    }
+
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
         Err(NotOpened::Other)
     }
@@ -280,6 +288,10 @@ impl Drop for LetGo {
 struct Stuck(Arc<AtomicUsize>, Arc<AtomicBool>);
 
 impl Tree for Stuck {
+    fn look(&self, _: &Address) -> (bool, Is) {
+        (false, Is::Folder)
+    }
+
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
         Err(NotOpened::Other)
     }
@@ -326,6 +338,10 @@ async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_
 struct One(fn() -> Found);
 
 impl Tree for One {
+    fn look(&self, _: &Address) -> (bool, Is) {
+        (false, Is::Folder)
+    }
+
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
         Err(NotOpened::Other)
     }
@@ -394,25 +410,25 @@ async fn a_folder_is_read_no_faster_than_it_is_taken_and_no_more_once_it_is_let_
     next(&mut listing).await.expect("listed");
     idle().await;
     let ahead = read.load(Ordering::SeqCst);
-    assert!(ahead <= 256, "{ahead} were read for one that was taken");
+    assert!(ahead <= 400, "{ahead} were read for one that was taken");
     drop(listing);
     idle().await;
     assert_eq!(read.load(Ordering::SeqCst), ahead);
 
-    // Nine at once: the last waits for one of them.
+    // Seventeen at once: the last waits for one of them.
     let (mut listings, root) = (Vec::new(), Address::offer());
-    for _ in 0..8 {
+    for _ in 0..16 {
         let listing = taker.list(offer.description(), &root);
         listings.push(within(listing).await.expect("asked"));
     }
-    let ninth = taker.list(offer.description(), &root);
-    tokio::pin!(ninth);
+    let last = taker.list(offer.description(), &root);
+    tokio::pin!(last);
     tokio::select! {
-        _ = &mut ninth => panic!("a ninth was listed beside eight"),
+        _ = &mut last => panic!("another was listed beside sixteen"),
         () = idle() => {}
     }
     listings.pop();
-    within(ninth).await.expect("asked");
+    within(last).await.expect("asked");
 }
 
 #[tokio::test(start_paused = true)]
@@ -442,7 +458,7 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
         came += 1;
     };
     assert_eq!(ended, NotListed::Unoffered);
-    assert!(came <= 66, "{came} came");
+    assert!(came <= 260, "{came} came");
     let again = names(&taker, &gone, &root).await;
     assert_eq!(again, (Vec::new(), Some(NotListed::Unoffered)));
     // The other offer of the same folder goes on, until the session doesn't.
@@ -459,38 +475,106 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
     assert_eq!(asked.err(), Some(NotListed::Lost));
 }
 
-/// A giver that answers each request with a folder that has these names in it.
-fn hostile(names: &'static [&'static [u8]]) -> GiverBindings {
+/// A giver that says `answers` to each ask, whatever it is, and `reads` in each file that it opens.
+fn says(
+    answers: Vec<fn() -> ask::Answering>,
+    reads: Vec<fn() -> ask::Reading>,
+) -> files::giver::Bindings<std::sync::Mutex<usize>> {
+    let answering = Arc::new(answers);
     files::giver::Bindings {
-        get: Giver::new().bindings().get,
-        list: list::Giver::new(list::GiverSources {
-            context: |_| (),
-            listing: move |_, _: List| {
-                let entry = |name: &&[u8]| {
-                    let (name, link) = (name.to_vec(), false);
-                    list::Listing::from(files::Folder { name, link })
-                };
-                let entries: Vec<_> = names.iter().map(entry).collect();
-                stock::list(entries, list::Listing::Listed)
+        ask: ask::Giver::new(ask::GiverSources {
+            context: |_: &Ask| std::sync::Mutex::new(0),
+            answering: move |at: Arc<std::sync::Mutex<usize>>, _| Says(answering.clone(), at),
+            reading: move |_, _| {
+                let said: Vec<_> = reads.iter().map(|said| said()).collect();
+                stock::list(said, files::Whole { altered: false }.into())
             },
         }),
     }
 }
 
+/// Goes on in the answers after each file.
+struct Says(
+    Arc<Vec<fn() -> ask::Answering>>,
+    Arc<std::sync::Mutex<usize>>,
+);
+
+impl contracts_behaviors::typed::Source<ask::Answering> for Says {
+    fn next(&mut self) -> contracts_behaviors::typed::Answer<'_, ask::Answering> {
+        let mut at = self.1.lock().unwrap();
+        let said = self.0.get(*at).map_or(ask::Answering::Done, |said| said());
+        *at += 1;
+        Box::pin(async move { Ok(said) })
+    }
+}
+
+async fn joined_with(
+    giver: files::giver::Bindings<std::sync::Mutex<usize>>,
+) -> (Taker<Memory>, files::giver::Running<Memory>, Memory) {
+    let sides = sides_as(&files::contract(), files::taker::SIDE).await;
+    let (taker, giving, session) = sides.expect("both sides");
+    let taker = Taker::<Memory>::bindings().run(taker).expect("the taker");
+    let giving = giver.run(giving).expect("the giver");
+    (Taker::new(taker.kinds()), giving, session)
+}
+
+fn folder(entry: u64, under: u64, name: &[u8]) -> ask::Answering {
+    let (name, link) = (name.to_vec(), false);
+    files::Folder {
+        entry,
+        under,
+        name,
+        link,
+    }
+    .into()
+}
+
+fn listed(folder: u64) -> ask::Answering {
+    files::Listed { folder }.into()
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_name_that_would_lead_elsewhere_ends_the_listing() {
-    const BAD: [&[&[u8]]; 4] = [
-        &[b"a", b"../../.ssh"],
-        &[b"a", b".."],
-        &[b"a", b""],
-        &[b"a", b"/etc"],
+    type Said = fn() -> ask::Answering;
+    let (root, a): (Said, Said) = (|| folder(1, 0, b""), || folder(2, 1, b"a"));
+    let bad: [Said; 8] = [
+        || folder(3, 1, b"../../.ssh"),
+        || folder(3, 1, b".."),
+        || folder(3, 1, b""),
+        || folder(3, 1, b"/etc"),
+        // In another folder, and what doesn't come in this.
+        || folder(3, 2, b"b"),
+        || listed(2),
+        || files::Had { file: 1 }.into(),
+        || ask::Answering::Done,
     ];
-    for bad in BAD {
-        let (taker, _running, _session) = joined(hostile(bad)).await;
-        let offer = Description::new([0; 16], "");
+    let offer = Description::new([0; 16], "");
+    for bad in bad {
+        let (taker, _running, _session) = joined_with(says(vec![root, a, bad], vec![])).await;
         let came = names(&taker, &offer, &Address::offer()).await;
         assert_eq!(came, (vec!["a".to_owned()], Some(NotListed::Fault)));
     }
+    let good = says(vec![root, a, || listed(1)], vec![]);
+    let (taker, _running, _session) = joined_with(good).await;
+    let came = names(&taker, &offer, &Address::offer()).await;
+    assert_eq!(came, (vec!["a".to_owned()], None));
+    let (taker, _running, _session) = joined_with(says(vec![], vec![])).await;
+    let came = names(&taker, &offer, &Address::offer()).await;
+    assert_eq!(came, (vec![], Some(NotListed::Fault)));
+    let unread: Said = || {
+        let (under, name, link, reason) = (0, Vec::new(), false, "bad".to_owned());
+        files::Unread {
+            under,
+            name,
+            link,
+            reason,
+        }
+        .into()
+    };
+    let (taker, _running, _session) = joined_with(says(vec![unread], vec![])).await;
+    let came = names(&taker, &offer, &Address::offer()).await;
+    let why = NotListed::Unreadable("bad".to_owned());
+    assert_eq!(came, (vec![], Some(why)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -502,13 +586,21 @@ async fn an_address_that_a_taker_makes_up_leads_to_nothing() {
     let _giving = giver.bindings().run(giving).expect("the giver");
     let offer = giver.offer(&failing(1, 2).0, "disk");
     for address in [&b"/"[..], b"..", b"1/../..", b"1//2", b"1/", b"\0"] {
-        let asked = List {
+        let ask = Ask {
             offer: offer.description().id,
-            address: address.to_vec(),
+            levels: 1,
+            contents: false,
+            entries: 10,
+            bytes: 0,
         };
-        let mut said = taker.list.open_awaited(asked, ()).expect("asked");
-        let said = within(said.next()).await;
-        let absent = contracts_behaviors::typed::Next::Received(list::Received::Absent);
-        assert_eq!(said, absent);
+        let address = address.to_vec();
+        let said = vec![Start { address }.into()];
+        let answer = crate::answer::Answer::to(taker.kinds(), ask, said).await;
+        let mut answer = answer.ok().expect("asked");
+        let said = within(answer.next()).await.ok();
+        let (under, name) = (0, Vec::new());
+        assert_eq!(said, Some(files::Absent { under, name }.into()));
+        let said = within(answer.next()).await.ok();
+        assert_eq!(said, Some(ask::Received::Done));
     }
 }

@@ -6,6 +6,8 @@
 //! runs one of each for every session, so that either computer can make offers.
 
 mod address;
+mod answer;
+mod answering;
 mod description;
 mod getting;
 mod giver;
@@ -23,6 +25,7 @@ mod tests;
 mod tree;
 
 pub use address::{Address, Name, NotAName};
+pub use answer::TakerContext;
 pub use description::{Description, NotADescription};
 pub use getting::{Getting, NotGot, Piece, Want};
 pub use giver::{Folder, Giver, GiverBindings, Offer};

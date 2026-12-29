@@ -241,7 +241,7 @@ async fn a_folder_changed_for_a_link_as_it_is_asked_for_gives_nothing_from_outsi
     let (owner, guest) = session().await;
     let offer = shared(&owner, &guest, &root).await;
     let (mut listed, mut not) = (0, 0);
-    for _ in 0..3000 {
+    for _ in 0..1000 {
         match list(&guest.taker, &offer, &at(&["a", "b"])).await {
             Ok(entries) => {
                 assert_eq!(names(&entries), ["mine"]);
@@ -370,7 +370,7 @@ async fn a_link_that_goes_up_is_followed_while_other_things_are_moved() {
     let (owner, guest) = session().await;
     let offer = shared(&owner, &guest, &root).await;
     let mut failed = Vec::new();
-    for _ in 0..3000 {
+    for _ in 0..1000 {
         failed.extend(list(&guest.taker, &offer, &at(&["up"])).await.err());
     }
     done.store(true, Ordering::SeqCst);

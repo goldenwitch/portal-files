@@ -5,19 +5,19 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
-use contracts_behaviors::typed::{Awaited, End, Next};
-use contracts_behaviors::{ConversationId, Refusal, Session};
+use contracts_behaviors::Session;
 
 use crate::address::{Address, Name, shown};
+use crate::answer::{self, Answer, NoAnswer, TakerContext};
 use crate::description::Description;
-use crate::files::{self, List, get, list};
+use crate::files::{self, Ask, Start, ask};
 use crate::getting::{Getting, NotGot, Want};
 
 /// The taker's bindings for one session, which the application passes with its own.
-pub type TakerBindings = files::taker::Bindings<(), ()>;
+pub type TakerBindings = files::taker::Bindings<TakerContext>;
 
 /// What running the taker's bindings gives [`Taker::new`].
-pub type TakerKinds<S> = files::taker::Kinds<S, (), ()>;
+pub type TakerKinds<S> = files::taker::Kinds<S, TakerContext>;
 
 /// Uses what the other computer offers, in one session.
 pub struct Taker<S: Session>(TakerKinds<S>);
@@ -33,8 +33,7 @@ impl<S: Session> Taker<S> {
     #[must_use]
     pub fn bindings() -> TakerBindings {
         files::taker::Bindings {
-            get: get::Taker::new(),
-            list: list::Taker::new(),
+            ask: answer::bind(),
         }
     }
 
@@ -45,7 +44,8 @@ impl<S: Session> Taker<S> {
     }
 
     /// Lists the folder at `address` in `offer`. Its entries come from [`Listing::page`] or [`Listing::whole`], as does why there
-    /// are none. Eight folders can be listed at once, and the next waits for one of them to be done with.
+    /// are none. Sixteen lists and gets go on at once, and the next waits for one of them to be done
+    /// with.
     ///
     /// # Errors
     ///
@@ -56,21 +56,20 @@ impl<S: Session> Taker<S> {
         address: &Address,
     ) -> impl Future<Output = Result<Listing<S>, NotListed>> + Send + use<S> {
         let kinds = self.0.clone();
-        let asked = address.asked().map(|address| List {
-            offer: offer.id,
-            address,
-        });
+        let (offer, address) = (offer.id, address.asked());
         async move {
-            let asked = asked.ok_or(NotListed::Absent)?;
-            let entries = kinds.list.open_awaited_when_room(asked, ()).await;
-            let entries = entries.map_err(|refusal| match refusal {
-                Refusal::SessionOver | Refusal::Closed => NotListed::Lost,
-                _ => NotListed::Fault,
-            })?;
+            let address = address.ok_or(NotListed::Absent)?;
+            let ask = Ask {
+                offer,
+                levels: 1,
+                contents: false,
+                entries: u64::MAX,
+                bytes: 0,
+            };
+            let answer = Answer::to(kinds, ask, vec![Start { address }.into()]).await?;
             Ok(Listing {
-                kinds,
-                id: entries.id(),
-                entries,
+                answer,
+                folder: None,
                 came: VecDeque::new(),
                 ended: None,
             })
@@ -78,8 +77,8 @@ impl<S: Session> Taker<S> {
     }
 
     /// Gets the file at `address` in `offer`, as `want` says. Its contents come from [`Getting::next`], or go to a file of
-    /// this computer's with a [`Saving`](crate::Saving). Eight files can be got at once, and the next waits for one of them
-    /// to be done with.
+    /// this computer's with a [`Saving`](crate::Saving). Sixteen lists and gets go on at once, and the
+    /// next waits for one of them to be done with.
     ///
     /// A file of more than `most` bytes isn't got, nor more than that of one whose length isn't known.
     ///
@@ -103,9 +102,9 @@ impl<S: Session> Taker<S> {
 
 /// What is in a folder, as it comes. Dropping it stops the giver reading more.
 pub struct Listing<S: Session> {
-    kinds: TakerKinds<S>,
-    id: ConversationId,
-    entries: Awaited<list::Received>,
+    answer: Answer<S>,
+    /// The number of the folder, once the giver has said it.
+    folder: Option<u64>,
     /// What has come and has not been given.
     came: VecDeque<Entry>,
     /// How it ended, once it has.
@@ -171,51 +170,55 @@ impl<S: Session> Listing<S> {
                 Ok(None) => self.ended = Some(Ok(())),
                 Err(why) => {
                     self.ended = Some(Err(why));
-                    self.stop();
+                    self.answer.stop();
                 }
             }
         }
     }
 
     async fn take(&mut self) -> Result<Option<Entry>, NotListed> {
-        use list::Received as Said;
-        let said = match self.entries.next().await {
-            Next::Received(said) => said,
-            Next::End(End::Lost) => return Err(NotListed::Lost),
-            Next::End(_) => return Err(NotListed::Fault),
+        use ask::Received as Said;
+        let folder = match self.folder {
+            Some(folder) => folder,
+            None => {
+                let folder = match self.answer.next().await? {
+                    Said::Folder(it) => it.entry,
+                    Said::File(_) | Said::Other(_) => return Err(NotListed::NotAFolder),
+                    Said::Absent(_) => return Err(NotListed::Absent),
+                    Said::Unread(it) => return Err(NotListed::Unreadable(shown(&it.reason))),
+                    Said::Unoffered => return Err(NotListed::Unoffered),
+                    _ => return Err(NotListed::Fault),
+                };
+                *self.folder.insert(folder)
+            }
         };
-        let (name, link, what) = match said {
-            Said::Folder(it) => (it.name, it.link, What::Folder),
+        let (under, name, link, what) = match self.answer.next().await? {
+            Said::Folder(it) => (it.under, it.name, it.link, What::Folder),
             Said::File(it) => {
                 let file = What::File {
                     length: it.length,
                     changed: time(it.changed.cast_signed()),
                     etag: Etag(it.etag),
                 };
-                (it.name, it.link, file)
+                (it.under, it.name, it.link, file)
             }
-            Said::Other(it) => (it.name, it.link, What::Other),
-            Said::Astray(it) => (it.name, true, What::Astray),
-            Said::Unread(it) => (it.name, it.link, What::Unreadable(shown(&it.reason))),
-            Said::Listed => return Ok(None),
+            Said::Other(it) => (it.under, it.name, it.link, What::Other),
+            Said::Absent(it) => (it.under, it.name, true, What::Astray),
+            Said::Unread(it) => {
+                let why = What::Unreadable(shown(&it.reason));
+                (it.under, it.name, it.link, why)
+            }
+            Said::Listed(it) if it.folder == folder => return Ok(None),
+            Said::Cut(it) if it.gone => return Err(NotListed::Absent),
+            Said::Cut(it) => return Err(NotListed::Unreadable(shown(&it.reason))),
             Said::Unoffered => return Err(NotListed::Unoffered),
-            Said::Absent => return Err(NotListed::Absent),
-            Said::NotFolder => return Err(NotListed::NotAFolder),
-            Said::Unreadable(it) => return Err(NotListed::Unreadable(shown(&it.reason))),
+            _ => return Err(NotListed::Fault),
         };
+        if under != folder {
+            return Err(NotListed::Fault);
+        }
         let name = Name::new(name).map_err(|_| NotListed::Fault)?;
         Ok(Some(Entry { name, link, what }))
-    }
-
-    fn stop(&self) {
-        // It is refused where the conversation has ended, which is as well.
-        let _ = self.kinds.cancel(self.id, "");
-    }
-}
-
-impl<S: Session> Drop for Listing<S> {
-    fn drop(&mut self) {
-        self.stop();
     }
 }
 
@@ -280,6 +283,15 @@ pub enum NotListed {
     Lost,
     /// The two computers' libraries don't understand each other.
     Fault,
+}
+
+impl From<NoAnswer> for NotListed {
+    fn from(why: NoAnswer) -> Self {
+        match why {
+            NoAnswer::Lost => Self::Lost,
+            NoAnswer::Fault => Self::Fault,
+        }
+    }
 }
 
 impl fmt::Display for NotListed {

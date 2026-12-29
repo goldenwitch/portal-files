@@ -197,7 +197,7 @@ What `from_bytes` finds:
 ## Without saving it
 
 `Getting::next` gives the pieces themselves, for an application that shows a file or sends it on. Each is `Data`, or a
-`Gap` of some length. The giver reads no more than about a megabyte ahead of what the application takes, so a slow
+`Gap` of some length. The giver reads no more than about four megabytes ahead of what the application takes, so a slow
 application slows the giver, and neither has the whole file in memory.
 
 `Want::Unless` asks for a file only if its etag is another than the one that the application has. If it isn't, the
@@ -228,5 +228,5 @@ answer is `Same`.
 `save` fails with one of these in `NotGot`, with `Here` and the system's own error where this computer can't write the
 file, or with `NotTheRest` where the `Getting` that it was given doesn't go on from what the `Saving` has.
 
-A connection that is lost for a while ends nothing: the file waits, and goes on coming when Portal has it back. Eight
-files can be got at once in one session, and the next waits until one of those has ended or is dropped.
+A connection that is lost for a while ends nothing: the file waits, and goes on coming when Portal has it back. Sixteen
+lists and gets go on at once in one session, and the next waits until one of those has ended or is dropped.

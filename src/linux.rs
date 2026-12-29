@@ -52,6 +52,15 @@ fn why(error: Errno) -> String {
 }
 
 impl Tree for Root {
+    fn look(&self, address: &Address) -> (bool, Is) {
+        let address = address.as_bytes();
+        let itself = open_in(&self.0, address, OFlags::PATH.union(OFlags::NOFOLLOW));
+        let link = itself
+            .and_then(rustix::fs::fstat)
+            .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Symlink);
+        (link, led(&self.0, address))
+    }
+
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         let not = |error| match error {
             // Either what is there is no folder, or something on the way isn't, and then nothing is there.
@@ -192,12 +201,16 @@ impl Listed {
             address.push(b'/');
         }
         address.extend(name);
-        let led = open_in(&self.root, &address, OFlags::PATH).and_then(rustix::fs::fstat);
-        match led {
-            Ok(stat) => is(&stat),
-            Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Is::Astray,
-            Err(error) => Is::Unread(why(error)),
-        }
+        led(&self.root, &address)
+    }
+}
+
+/// What `address` leads to.
+fn led(root: &OwnedFd, address: &[u8]) -> Is {
+    match open_in(root, address, OFlags::PATH).and_then(rustix::fs::fstat) {
+        Ok(stat) => is(&stat),
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Is::Astray,
+        Err(error) => Is::Unread(why(error)),
     }
 }
 
@@ -221,6 +234,7 @@ fn state(stat: &Stat) -> State {
         length,
         changed,
         etag: etag.map(u64::to_le_bytes).concat(),
+        disk: stat.st_dev,
     }
 }
 
@@ -236,6 +250,25 @@ mod tests {
             let flags = rustix::io::fcntl_getfd(held).expect("open");
             assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
         }
+    }
+
+    #[test]
+    fn what_is_at_an_address_says_whether_that_is_a_link() {
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(folder.path().join("file"), "1").expect("written");
+        for (name, to) in [("link", "file"), ("nowhere", "gone")] {
+            std::os::unix::fs::symlink(to, folder.path().join(name)).expect("linked");
+        }
+        let root = Root::open(folder.path()).expect("a folder");
+        let look = |address: &str| {
+            let (link, is) = root.look(&Address::read(address.into()).expect("an address"));
+            (link, matches!(is, Is::File(_)), is == Is::Astray)
+        };
+        assert_eq!(look("file"), (false, true, false));
+        assert_eq!(look("link"), (true, true, false));
+        assert_eq!(look("nowhere"), (true, false, true));
+        assert_eq!(look("gone"), (false, false, true));
+        assert_eq!(root.look(&Address::offer()), (false, Is::Folder));
     }
 
     #[test]

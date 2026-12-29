@@ -2,11 +2,9 @@
 exclude_globs = ["sharing/**"]
 # Most of what the library does is tested through it.
 test_workspace = true
-# These come to the same as what they replace: the address of an offer is the empty one, and reading 65 entries at a time
-# in place of 64 gives the same list.
+# This comes to the same as what it replaces: the address of an offer is the empty one.
 exclude_re = [
     "Address::offer -> Self with Default",
-    "replace < with <= in entries",
     # What writes to a file on Windows is built only there, where cargo-mutants doesn't run. The tests do.
     "with .* in write_all_at",
 ]

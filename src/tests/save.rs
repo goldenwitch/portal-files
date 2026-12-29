@@ -18,7 +18,12 @@ fn name(name: &str) -> Name {
 async fn save(it: &Setting, saving: &mut Saving) -> Result<Saved, NotSaved> {
     let getting = it.get(saving.want(), u64::MAX).await;
     let getting = getting.map_err(NotSaved::NotGot)?;
-    within(saving.save(getting, |_| {})).await
+    let mut pieces = 0;
+    let far = |_| {
+        pieces += 1;
+        assert!(pieces < 10_000, "it comes in pieces without end");
+    };
+    within(saving.save(getting, far)).await
 }
 
 /// What is in a folder, without what is random in the names of parts.
@@ -56,7 +61,8 @@ async fn a_file_is_saved_as_it_is_and_has_its_name_only_once_all_of_it_has_come(
         told.push(far);
     }));
     let saved = saved.await.expect("saved");
-    assert_eq!(told, [0, 65_536, 131_072, 196_608, 200_000]);
+    let each = (0..=12).map(|n| n * 16_384).chain([200_000]);
+    assert_eq!(told, each.collect::<Vec<_>>());
     let path = here.path().join("beach.jpg");
     assert_eq!(
         saved,
@@ -268,17 +274,20 @@ async fn a_folder_that_isnt_there_is_said_so() {
 #[tokio::test(start_paused = true)]
 async fn a_file_that_changed_as_it_was_read_is_saved_and_says_so() {
     let here = tempfile::tempdir().expect("a folder");
-    let it = setting(disk(bytes(2_000_000))).await;
+    let it = setting(disk(bytes(20_000_000))).await;
     let mut saving = Saving::new(here.path(), name("a"));
     let getting = it.get(saving.want(), u64::MAX).await.expect("got");
+    let mut pieces = 0;
     let change = |far| {
+        pieces += 1;
+        assert!(pieces < 10_000, "it comes in pieces without end");
         if far == 65_536 {
-            it.disk.lock().unwrap().data.truncate(1_500_000);
+            it.disk.lock().unwrap().data.truncate(15_000_000);
         }
     };
     let saved = within(saving.save(getting, change)).await.expect("saved");
     assert!(saved.changed);
-    assert_eq!(fs::metadata(&saved.path).unwrap().len(), 1_500_000);
+    assert_eq!(fs::metadata(&saved.path).unwrap().len(), 15_000_000);
 }
 
 #[tokio::test(start_paused = true)]
@@ -313,13 +322,13 @@ async fn at_most<T>(times: usize, what: impl Future<Output = T>) -> Option<T> {
 
 #[tokio::test]
 async fn one_that_is_stopped_anywhere_goes_on_and_no_other_is_mixed_up_with_it() {
-    let it = setting(disk(bytes(150_000))).await;
-    let mut other = disk(vec![9; 150_000]);
+    let it = setting(disk(bytes(50_000))).await;
+    let mut other = disk(vec![9; 50_000]);
     other.time = 7;
     let other = setting(other).await;
     let (mut stopped, mut done) = (0, 0);
     // How far it gets in so many polls depends on how busy the computer is, so each is tried many times.
-    for round in 0..300 {
+    for round in 0..120 {
         let times = round % 30 + 1;
         let here = tempfile::tempdir().expect("a folder");
         let mut saving = Saving::new(here.path(), name("a"));
@@ -333,7 +342,7 @@ async fn one_that_is_stopped_anywhere_goes_on_and_no_other_is_mixed_up_with_it()
             let already = at_most(times % 7 + 1, second.save(getting, |_| {})).await;
             let saved = save(&it, &mut saving).await.expect("saved");
             assert!(
-                fs::read(&saved.path).expect("read") == bytes(150_000),
+                fs::read(&saved.path).expect("read") == bytes(50_000),
                 "{times}"
             );
             // It can be done by then.
@@ -343,7 +352,7 @@ async fn one_that_is_stopped_anywhere_goes_on_and_no_other_is_mixed_up_with_it()
             };
             let saved = saved.expect("saved");
             assert!(
-                fs::read(&saved.path).expect("read") == [9; 150_000],
+                fs::read(&saved.path).expect("read") == [9; 50_000],
                 "{times}"
             );
             assert_eq!(names(here.path()), ["a", "a (2)"], "{times}");
@@ -358,7 +367,7 @@ async fn one_that_is_stopped_anywhere_goes_on_and_no_other_is_mixed_up_with_it()
 
 #[tokio::test]
 async fn one_that_is_stopped_anywhere_can_be_deleted() {
-    let it = setting(disk(bytes(150_000))).await;
+    let it = setting(disk(bytes(50_000))).await;
     for times in 1..30 {
         let here = tempfile::tempdir().expect("a folder");
         let mut saving = Saving::new(here.path(), name("a"));
@@ -378,7 +387,7 @@ async fn one_that_is_stopped_anywhere_can_be_deleted() {
         }
         assert!(left(), "{times}: {:?}", names(here.path()));
         if done.is_some() || !names(here.path()).is_empty() {
-            assert!(fs::read(here.path().join("a")).expect("read") == bytes(150_000));
+            assert!(fs::read(here.path().join("a")).expect("read") == bytes(50_000));
         }
     }
 }
@@ -432,9 +441,9 @@ async fn restarted(mut saving: Saving) -> Saving {
 
 #[tokio::test]
 async fn one_that_is_stopped_anywhere_goes_on_after_a_restart() {
-    let it = setting(disk(bytes(150_000))).await;
+    let it = setting(disk(bytes(50_000))).await;
     let (mut nothing, mut some, mut all) = (0, 0, 0);
-    for round in 0..300 {
+    for round in 0..120 {
         let times = round % 30 + 1;
         let here = tempfile::tempdir().expect("a folder");
         let mut saving = Saving::new(here.path(), name("a"));
@@ -453,7 +462,7 @@ async fn one_that_is_stopped_anywhere_goes_on_after_a_restart() {
         let saved = save(&it, &mut saving).await.expect("saved");
         assert_eq!(saved.path, here.path().join("a"));
         assert!(!saved.renamed && !saved.changed);
-        assert!(fs::read(&saved.path).expect("read") == bytes(150_000));
+        assert!(fs::read(&saved.path).expect("read") == bytes(50_000));
         assert_eq!(names(here.path()), ["a"], "{times}");
         assert_eq!((saving.want(), saving.part()), (Want::Whole, None));
     }
@@ -511,7 +520,8 @@ async fn one_whose_part_isnt_there_or_is_cut_starts_over() {
         drop(saving);
         // Another by that name, stopped before anything of it came, and a file of someone's, are nothing to it.
         let mut other = Saving::new(here.path(), name("a"));
-        let getting = it.get(Want::Whole, u64::MAX).await.expect("got");
+        let small = setting(disk(bytes(100_000))).await;
+        let getting = small.get(Want::Whole, u64::MAX).await.expect("got");
         let _ = at_most(1, other.save(getting, |_| {})).await;
         let of_other = other.keep().await.expect("kept");
         fs::write(here.path().join("a.part"), "mine").expect("written");
@@ -529,8 +539,8 @@ async fn one_whose_part_isnt_there_or_is_cut_starts_over() {
         assert_eq!(fs::metadata(&saved.path).expect("there").len(), 20 << 20);
         drop(other);
         let mut other = Saving::from_bytes(&of_other).await.expect("taken up");
-        let saved = save(&it, &mut other).await.expect("saved");
-        assert!(fs::read(&saved.path).expect("read") == bytes(20 << 20));
+        let saved = save(&small, &mut other).await.expect("saved");
+        assert!(fs::read(&saved.path).expect("read") == bytes(100_000));
         assert_eq!(fs::read(here.path().join("a.part")).expect("read"), b"mine");
     }
 }

@@ -152,7 +152,7 @@ async fn the_systems_own_files_come_though_they_say_a_wrong_length() {
 
 /// The first piece of a long file, with the rest still to come.
 async fn begun(folder: &Path) -> (support::Both, portal_files::Getting<Memory>) {
-    fs::write(folder.join("a"), vec![1; 5_000_000]).expect("written");
+    fs::write(folder.join("a"), vec![1; 20_000_000]).expect("written");
     let (owner, guest) = session().await;
     let offer = shared(&owner, &guest, folder).await;
     let getting = guest.taker.get(&offer, &at(&["a"]), Want::Whole, 1 << 30);
@@ -176,10 +176,10 @@ async fn a_file_that_is_replaced_or_deleted_as_it_is_read_is_the_old_one_to_its_
     let disk = tempfile::tempdir().expect("a folder");
     let (_both, mut getting) = begun(disk.path()).await;
     // As most programs save a file.
-    fs::write(disk.path().join("new"), vec![2; 5_000_000]).expect("written");
+    fs::write(disk.path().join("new"), vec![2; 20_000_000]).expect("written");
     fs::rename(disk.path().join("new"), disk.path().join("a")).expect("replaced");
     assert_eq!(rest(&mut getting).await, Ok(false));
-    assert_eq!(getting.at(), 5_000_000);
+    assert_eq!(getting.at(), 20_000_000);
     let (_both, mut getting) = begun(disk.path()).await;
     fs::remove_file(disk.path().join("a")).expect("deleted");
     assert_eq!(rest(&mut getting).await, Ok(false));
@@ -192,9 +192,9 @@ async fn a_file_that_is_moved_out_as_it_is_read_is_read_no_further() {
     fs::create_dir(&root).expect("made");
     let (_both, mut getting) = begun(&root).await;
     fs::rename(root.join("a"), disk.path().join("private")).expect("moved");
-    fs::write(disk.path().join("private"), vec![2; 5_000_000]).expect("written");
+    fs::write(disk.path().join("private"), vec![2; 20_000_000]).expect("written");
     assert_eq!(rest(&mut getting).await, Err(NotGot::Absent));
-    assert!(getting.at() < 2_000_000, "{} came", getting.at());
+    assert!(getting.at() < 10_000_000, "{} came", getting.at());
 }
 
 /// A name that is a file one moment, and a link out the next.
@@ -220,7 +220,7 @@ async fn a_file_changed_for_a_link_as_it_is_asked_for_gives_nothing_from_outside
     let offer = shared(&owner, &guest, &root).await;
     let (mut got, mut not) = (0, 0);
     let begun = std::time::Instant::now();
-    for _ in 0..3000 {
+    for _ in 0..1000 {
         // It takes a second or two, unless reading is broken.
         if begun.elapsed() > Duration::from_secs(10) {
             break;

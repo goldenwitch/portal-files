@@ -6,6 +6,9 @@ use crate::address::Address;
 /// An offered folder. Every address in it, and every link, is followed as if the folder were the root of the
 /// system's files, so nothing outside it is reached.
 pub(crate) trait Tree: Send + Sync + 'static {
+    /// What is at `address`, and whether that is a link and this what it leads to.
+    fn look(&self, address: &Address) -> (bool, Is);
+
     /// Opens the folder at `address` to be listed.
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened>;
 
@@ -32,6 +35,8 @@ pub(crate) struct State {
     /// Nanoseconds since 1970.
     pub changed: i64,
     pub etag: Vec<u8>,
+    /// The disk that it is on. Two files on one disk have different etags.
+    pub disk: u64,
 }
 
 /// What is in a folder, one after another.

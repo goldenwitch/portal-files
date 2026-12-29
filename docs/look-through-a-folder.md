@@ -20,7 +20,7 @@ Portal Files' conversations are part of it. [`sharing`](../sharing) has both sid
    where the included contract comes from ([`build.rs`](../sharing/build.rs)).
 3. As it starts its side of a session, each application makes a `Giver` for its own offers, and passes
    `giver.bindings()` and `Taker::bindings()` with its own bindings. What running them returns has a field to make the
-   `Taker` from ([`owner.rs`](../sharing/src/owner.rs), [`guest.rs`](../sharing/src/guest.rs)).
+   `Taker` from, and `TakerContext` in its type ([`owner.rs`](../sharing/src/owner.rs), [`guest.rs`](../sharing/src/guest.rs)).
 
 [The tests](../sharing/tests/look_through_a_folder.rs) run both sides in one program, over a session in memory.
 
@@ -90,9 +90,9 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
   send entries without end. An application that goes through many folders counts them all together too.
 - **Entries come in the order that the giver's system has them.**
 - **A listing isn't kept up to date.** The application lists the folder again to see what has changed.
-- **Eight folders can be listed at once** in one session. The next waits until one of those has ended or is dropped. So
-  an application that goes through all the folders in a folder finishes one `Listing` before it lists the folders that
-  were in it: if it holds eight open and waits for a ninth, it waits for good.
+- **Sixteen lists and [gets](get-a-file.md) go on at once** in one session. The next waits until one of those has ended
+  or is dropped. So an application that goes through all the folders in a folder finishes one `Listing` before it lists the folders that
+  were in it: if it holds sixteen open and waits for another, it waits for good.
 - **A link can lead back to a folder that it is in.** An application that goes through all the folders passes over
   entries with `link` set.
 
