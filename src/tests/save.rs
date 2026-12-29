@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use contracts_behaviors::testing::within;
 
 use super::get::{Disk, Setting, bytes, disk, setting};
-use crate::{Hole, Name, NotGot, NotSaved, Saved, Saving, Want};
+use crate::{Gap, Name, NotGot, NotSaved, Saved, Saving, Want};
 
 fn name(name: &str) -> Name {
     Name::new(name).expect("a name")
@@ -54,7 +54,7 @@ async fn a_file_is_saved_as_it_is_and_has_its_name_only_once_all_of_it_has_come(
         Saved {
             path: path.clone(),
             renamed: false,
-            holes: Vec::new(),
+            gaps: Vec::new(),
             changed: false,
         }
     );
@@ -103,11 +103,11 @@ async fn gaps_are_zeros_in_their_places() {
     let it = setting(it).await;
     let mut saving = Saving::new(here.path(), name("a"));
     let saved = save(&it, &mut saving).await.expect("saved");
-    let hole = |at: u64, end: u64| Hole {
+    let gap = |at: u64, end: u64| Gap {
         at,
         length: end - at,
     };
-    assert_eq!(saved.holes, [hole(4096, 102_400), hole(299_008, 300_000)]);
+    assert_eq!(saved.gaps, [gap(4096, 102_400), gap(299_008, 300_000)]);
     let mut whole = bytes(300_000);
     whole[4096..102_400].fill(0);
     whole[299_008..].fill(0);
@@ -135,6 +135,7 @@ async fn one_that_was_cut_off_goes_on_from_there_unless_the_file_has_changed() {
     let part = here.path().join("a.part");
     assert_eq!(saving.part(), Some(&*part));
     assert_eq!(names(here.path()), ["a.part"]);
+    assert_eq!(saving.gaps()[0].at, 1 << 20);
     let Want::Rest { from, .. } = saving.want() else {
         panic!("it isn't gone on with");
     };
@@ -142,20 +143,21 @@ async fn one_that_was_cut_off_goes_on_from_there_unless_the_file_has_changed() {
 
     // In another session, with the disk as it was.
     it.disk.lock().unwrap().bad.clear();
-    let again = setting(it.disk.lock().unwrap().clone()).await;
+    let as_it_was = it.disk.lock().unwrap().clone();
+    let again = setting(as_it_was).await;
     let first = again.get(saving.want(), u64::MAX).await.expect("got");
     assert_eq!(first.at(), from);
     let mut told = Vec::new();
     let saved = within(saving.save(first, |far| told.push(far))).await;
     let saved = saved.expect("saved");
     assert_eq!(told[0], from);
-    let holes = Hole {
+    let gap = Gap {
         at: 1 << 20,
         length: from - (1 << 20),
     };
     assert_eq!(
-        saved.holes,
-        [holes],
+        saved.gaps,
+        [gap],
         "it is told of what was passed over before"
     );
     let mut whole = bytes(LENGTH);
@@ -177,7 +179,7 @@ async fn one_that_was_cut_off_goes_on_from_there_unless_the_file_has_changed() {
     let whole = it.get(Want::Whole, u64::MAX).await.expect("got");
     let saved = within(saving.save(whole, |_| {})).await.expect("saved");
     assert_eq!(fs::read(&saved.path).expect("read"), [9; 1000]);
-    assert_eq!(saved.holes, []);
+    assert_eq!(saved.gaps, []);
     assert_eq!(names(here.path()), ["a", "b"]);
 }
 

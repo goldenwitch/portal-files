@@ -372,6 +372,7 @@ async fn what_is_no_file_isnt_got_and_says_why() {
     let gone = it.get(Want::Whole, 10).await.err();
     assert_eq!(gone, Some(NotGot::Unoffered));
     lose(&it.session);
+    idle().await;
     let lost = it.get(Want::Whole, 10).await.err();
     assert_eq!(lost, Some(NotGot::Lost));
 }
@@ -441,7 +442,8 @@ async fn a_giver_that_sends_what_it_didnt_say_is_believed_no_further() {
     let no_gap = || Gap { length: 0 }.into();
     let endless = || Gap { length: u64::MAX }.into();
     type Said = fn() -> get::Reading;
-    let cases: [(Option<u64>, Vec<Said>, u64, Result<bool, NotGot>); 9] = [
+    type Case = (Option<u64>, Vec<Said>, u64, Result<bool, NotGot>);
+    let cases: [Case; 9] = [
         (Some(20), vec![data, gap], 20, Ok(false)),
         (None, vec![data, gap], 20, Ok(false)),
         // Less than it said is another file than it said.

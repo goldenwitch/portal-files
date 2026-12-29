@@ -36,12 +36,12 @@ struct Part {
     file: Arc<File>,
     etag: Etag,
     at: u64,
-    holes: Vec<Hole>,
+    gaps: Vec<Gap>,
 }
 
 /// Part of a file that the giver couldn't read, which is zeros in what was saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hole {
+pub struct Gap {
     /// Where it starts, in bytes from the start of the file.
     pub at: u64,
     pub length: u64,
@@ -54,7 +54,7 @@ pub struct Saved {
     /// Whether it has another name than it had: this computer can't have that one, or has something else by it.
     pub renamed: bool,
     /// What of it couldn't be read, in order.
-    pub holes: Vec<Hole>,
+    pub gaps: Vec<Gap>,
     /// Whether the file was changed as it was read, so that this may be some of the old and some of the new.
     pub changed: bool,
 }
@@ -85,6 +85,12 @@ impl Saving {
         self.part.as_ref().map(|part| &*part.path)
     }
 
+    /// What of that couldn't be read, in order.
+    #[must_use]
+    pub fn gaps(&self) -> &[Gap] {
+        self.part.as_ref().map_or(&[], |part| &part.gaps)
+    }
+
     /// Saves what comes of `getting`, and gives the file its name once all of it is on the disk. It tells `far` how many bytes
     /// there are of it, as they come. If `getting` isn't the rest of what there is, this starts over.
     ///
@@ -111,7 +117,7 @@ impl Saving {
                 file: Arc::new(file),
                 etag: getting.etag().clone(),
                 at: 0,
-                holes: Vec::new(),
+                gaps: Vec::new(),
             });
         }
         let Some(part) = &mut self.part else {
@@ -129,9 +135,9 @@ impl Saving {
                     .await?;
                 }
                 Piece::Gap(length) => {
-                    match part.holes.last_mut() {
-                        Some(hole) if hole.at + hole.length == part.at => hole.length += length,
-                        _ => part.holes.push(Hole {
+                    match part.gaps.last_mut() {
+                        Some(gap) if gap.at + gap.length == part.at => gap.length += length,
+                        _ => part.gaps.push(Gap {
                             at: part.at,
                             length,
                         }),
@@ -161,11 +167,11 @@ impl Saving {
                 self.part = None;
             }
         })?;
-        let holes = self.part.take().map(|part| part.holes);
+        let gaps = self.part.take().map(|part| part.gaps);
         Ok(Saved {
             path,
             renamed,
-            holes: holes.unwrap_or_default(),
+            gaps: gaps.unwrap_or_default(),
             changed: getting.was_changed(),
         })
     }

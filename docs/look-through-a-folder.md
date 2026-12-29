@@ -12,8 +12,9 @@ The two applications talk in a [Portal
 Contracts](https://github.com/goldenwitch/portal-contracts/blob/main/docs/quick-start.md) contract of their own, and
 Portal Files' conversations are part of it. [`sharing`](../sharing) has both sides of a small application, to copy from:
 
-1. The application depends on `portal-files`, and on `contracts-behaviors` from the same source as `portal-files` does
-   ([`Cargo.toml`](../sharing/Cargo.toml)).
+1. The application depends on `portal-files`, and on `contracts-behaviors` and `contracts-build` from the same source as
+   `portal-files` does ([`Cargo.toml`](../sharing/Cargo.toml)). Outside this repository, that is `portal-files = { git =
+   "https://github.com/goldenwitch/portal-files", branch = "main" }`.
 2. Its contract includes Portal Files' twice, once for the offers of each computer, and has a message to carry a
    description, of `Description::LONGEST` bytes ([`sharing.contract`](../sharing/sharing.contract)). Its build says
    where the included contract comes from ([`build.rs`](../sharing/build.rs)).

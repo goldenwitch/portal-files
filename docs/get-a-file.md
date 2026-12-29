@@ -11,10 +11,8 @@ The giver's application does nothing for this: a folder that is offered can be l
 ## Save it
 
 ```rust
-use std::path::PathBuf;
-
 use contracts_behaviors::Session;
-use portal_files::{Address, Description, Entry, NotSaved, Saving, Taker};
+use portal_files::{Address, Description, NotSaved, Saved, Saving, Taker};
 
 /// The most bytes that this application saves of one file.
 const MOST: u64 = 1 << 40;
@@ -22,12 +20,10 @@ const MOST: u64 = 1 << 40;
 async fn save<S: Session>(
     taker: &Taker<S>,
     offer: &Description,
-    folder: &Address,
-    entry: &Entry,
-) -> Result<PathBuf, NotSaved> {
-    let mut saving = Saving::new("/home/ana/Downloads", entry.name.clone());
-    let address = folder.join(&entry.name);
-    let getting = taker.get(offer, &address, saving.want(), MOST).await;
+    address: &Address,
+    saving: &mut Saving,
+) -> Result<Saved, NotSaved> {
+    let getting = taker.get(offer, address, saving.want(), MOST).await;
     let getting = getting.map_err(NotSaved::NotGot)?;
     let length = getting.length();
     let saved = saving.save(getting, |far| match length {
@@ -35,33 +31,40 @@ async fn save<S: Session>(
         None => println!("{far} bytes"),
     });
     let saved = saved.await?;
-    for hole in &saved.holes {
-        println!("{} bytes at {} couldn't be read", hole.length, hole.at);
+    for gap in &saved.gaps {
+        println!("{} bytes at {} couldn't be read", gap.length, gap.at);
     }
     if saved.changed {
         println!("the file was being changed: get it again");
     }
-    Ok(saved.path)
+    Ok(saved)
 }
 ```
 
-- **Until all of it has come, the file is called `beach.jpg.part`.** It then gets its name, once it is on the disk, and
-  the time that it was last changed there.
+For a file that was listed, the address is the folder's joined with the entry's name, and the application makes the
+`Saving` from the folder on this computer and that name: `Saving::new("/home/ana/Downloads", entry.name.clone())`.
+
+- **Until all of it has come, the file is called `beach.jpg.part`,** or `beach (2).jpg.part` where that is taken.
+  `Saving::part` says where it is. Once all of it is on the disk, it gets its name. It has the time that the giver says
+  it was last changed.
 - **Nothing in the folder is written over.** Where something is called `beach.jpg` already, the new file is `beach
   (2).jpg`. `renamed` says so, and `path` is where it is.
 - **A name that Windows can't have is written with `%` codes there:** `notes: today?` becomes `notes%3A today%3F`. That
-  is `renamed` too.
-- **What the giver can't read is zeros,** in its place, so the rest of the file is where it belongs. `holes` says where.
-  The giver passes over 4,096 bytes at a time. After 16 MiB in a row that it can't read, it takes the disk to have
-  stopped, and the file ends as `Unreadable`.
-- **The application says how much it takes at most.** A file that is longer isn't begun. One whose length the giver can't tell, such as some of
-  the kernel's own, ends when it has sent that much. The error is `TooLong`.
-- **To stop, the application drops what `save` returned.** The giver stops sending.
+  is `renamed` too, and so is a name that is cut because it is too long for this computer.
+- **What the giver can't read is zeros,** in its place, so the rest of the file is where it belongs. `gaps` says where,
+  and `Saving::gaps` does for one that was cut off. The giver passes over 4,096 bytes at a time. After 16 MiB in a row
+  that it can't read, it takes the disk to have stopped, and the file ends as `Unreadable`.
+- **The application says how much it takes at most.** That counts the whole file, also when only the rest is asked for.
+  A longer one isn't begun. One whose length the giver can't tell, such as some of the kernel's own, ends before it
+  would pass that. The error is `TooLong`.
+- **To stop, the application drops the future of `Saving::save`** before it is done, as `tokio::select!` does. The giver
+  stops sending.
 
 ## Go on with one that was cut off
 
-An application keeps the `Saving` for as long as the person may still want the file. After a lost session, a full disk
-or a person who stopped it, the same `Saving` goes on, in a new session too:
+An application keeps the `Saving` for as long as the person may still want the file. After a full disk, a lost session
+or a person who stopped it, the same `Saving` goes on. In a new session, that is with the description of the offer in
+that session:
 
 ```rust
 use contracts_behaviors::Session;
@@ -102,9 +105,10 @@ answer is `Same`.
 ## If the file changes meanwhile
 
 - **Written to:** what comes can be some of the old and some of the new. `was_changed`, and `changed` in what is saved,
-  say so at the end.
-- **Replaced by another file, or deleted:** the old one comes to its end, whole. Most programs save a file in this way.
-- **Moved to another folder:** it ends as `Absent`, since that folder may not be offered.
+  say so at the end, unless the file has the length and the time that it had.
+- **Deleted, or replaced by another file:** the old one comes to its end, whole.
+- **Moved or renamed:** it ends as `Absent`, since it may not be in the offered folder any more. So does one that was
+  deleted and has another name still, as when a program keeps the old file as a backup.
 
 ## When it isn't got
 
@@ -114,13 +118,14 @@ answer is `Same`.
 | `Absent` | Nothing is there, or only a link that can't be followed. Or the file was moved from there as it was read. |
 | `NotAFile` | It is a folder, or something else that has no contents, such as a device. |
 | `Unreadable` | The giver can't read it, or any more of it, and says why. |
-| `Same`, `Changed` | It has the etag that was not wanted, or hasn't the one that was. |
+| `Same` | `Want::Unless` was asked for, and the file still has that etag. |
+| `Changed` | The rest was asked for, and the file has another etag now. |
 | `TooLong` | It has more bytes than the application said. |
-| `Lost` | The session ended. |
+| `Lost` | The session ended. The application needs a new session, and a new description. |
 | `Fault` | The giver's library sent something that this one doesn't take, such as more than the length that it said. |
 
-`save` fails with one of these in `NotGot`, or with `Here` and the system's own error where this computer can't write
-the file.
+`save` fails with one of these in `NotGot`, with `Here` and the system's own error where this computer can't write the
+file, or with `NotTheRest` where the `Getting` that it was given doesn't go on from what the `Saving` has.
 
 A connection that is lost for a while ends nothing: the file waits, and goes on coming when Portal has it back. Eight
 files can be got at once in one session, and the next waits until one of those has ended or is dropped.
