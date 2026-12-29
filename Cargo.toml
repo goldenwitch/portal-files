@@ -1,0 +1,13 @@
+[package]
+name = "portal-files"
+version = "0.1.0"
+edition = "2024"
+license = "BUSL-1.1"
+repository = "https://github.com/goldenwitch/portal-files"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
