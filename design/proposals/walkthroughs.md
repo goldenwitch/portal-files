@@ -45,6 +45,25 @@ what the person sees, and the library is what it calls.
 - **Someone is getting files from the folder:** that copy goes on to its end, from the folder where it is now.
 - **No journal is attached:** the folder is erased after step 5, file by file, and can't be brought back.
 
+## Delete for good
+
+The person wants the space now, or wants nothing of it to be left.
+
+1. The person chooses *delete for good*. The application shows what will go, and that it can't be undone.
+2. They say yes, and the application asks for the delete with nothing held for it.
+3. The giver checks that the offer allows both deleting and forgetting, and moves the folder aside as in any delete. It
+   is not given to the keeper.
+4. The giver records in the journal that the delete is done and forgotten, with each earlier change to what was in the
+   folder. Then it answers, and the person sees that the folder has gone.
+5. It erases the folder, and what was held for those earlier changes, beside their places or in the keeper. The
+   application can show how far that has got, and that the space is free once it is done.
+
+- **The keeper can't be reached:** the folder on the disk is erased. The giver goes on asking the keeper to erase the
+  earlier changes, and the application can say that they are still there.
+- **The program stops part-way:** when it starts again with a journal that lasts, it erases the rest.
+- **What stays:** the journal still says that something by that name was deleted. A file that is erased can sometimes be
+  read back from the disk by special tools.
+
 ## Undo a delete
 
 1. The person looks at the changes that were made. The application gets them from the giver's journal.

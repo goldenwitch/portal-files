@@ -31,6 +31,8 @@ when, they appear in all capitals, as shown here. The other words with a meaning
 - **An etag tells whether something is still as it was.** A get gives one with each file, and the taker sends it back to change
   only what it saw, to go on with a copy only of the same contents, or not to get again what it has.
 - **A change can be undone and redone.** What it replaced or deleted is moved aside, and erased once the change is forgotten.
+- **A delete can be for good,** where the offer allows forgetting too. It is one request, and the library sees to the journal and
+  the keeper. An application doesn't change what they hold itself.
 - **An application attaches a journal and a keeper to a folder that it offers.** The journal records each change, and the keeper
   holds what was moved aside. Either can be the library's, in memory or in a folder on any computer, or the application's
   own. They only store and give back: the library makes every change and every check itself.
