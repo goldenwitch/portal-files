@@ -266,7 +266,7 @@ async fn half_listed(
     folder: &Path,
     address: &Address,
 ) -> portal_files::Listing<Memory> {
-    for n in 0..2000 {
+    for n in 0..4000 {
         fs::write(folder.join(format!("mine-{n}")), b"").expect("written");
     }
     let listing = within(guest.taker.list(offer, address)).await;
@@ -305,12 +305,12 @@ async fn a_folder_that_is_moved_out_as_it_is_listed_is_listed_no_further() {
     let offer = shared(&owner, &guest, &root).await;
     let mut listing = half_listed(&guest, &offer, &root.join("in"), &at(&["in"])).await;
     fs::rename(root.join("in"), &outside).expect("moved");
-    for n in 0..2000 {
+    for n in 0..4000 {
         fs::write(outside.join(format!("secret-{n}")), b"").expect("written");
     }
     let (came, ended) = rest(&mut listing).await;
     assert_eq!(ended, Err(NotListed::Absent));
-    assert!(came < 500, "{came} came");
+    assert!(came < 1100, "{came} came");
 
     // Another folder is at its address now, and isn't taken for it.
     fs::rename(&outside, disk.path().join("other")).expect("moved");
@@ -341,12 +341,12 @@ async fn a_file_that_goes_as_its_folder_is_listed_is_left_out() {
     let (owner, guest) = session().await;
     let offer = shared(&owner, &guest, disk.path()).await;
     let mut listing = half_listed(&guest, &offer, disk.path(), &at(&[])).await;
-    for n in (0..2000).step_by(2) {
+    for n in (0..4000).step_by(2) {
         fs::remove_file(disk.path().join(format!("mine-{n}"))).expect("removed");
     }
     let (came, ended) = rest(&mut listing).await;
     assert_eq!(ended, Ok(()));
-    assert!((800..1500).contains(&came), "{came} came");
+    assert!((1900..2700).contains(&came), "{came} came");
 }
 
 /// The kernel gives up on a way with `..` in it where anything is moved meanwhile, and says to try again.

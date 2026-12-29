@@ -17,6 +17,7 @@ mod linux;
 mod names;
 mod reading;
 mod saving;
+mod solver;
 mod taker;
 #[cfg(test)]
 mod tests;

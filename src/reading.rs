@@ -88,6 +88,21 @@ impl Reader {
         self.first = Some(data);
     }
 
+    /// All of a file that has `most` bytes at most, and whether it was changed since it was opened. None where it is longer, or
+    /// can't be had so, and then [`Reader::next`] gives it.
+    pub(crate) fn whole(&mut self, most: usize) -> Option<(Vec<u8>, bool)> {
+        let length = self.length;
+        let first = self
+            .first
+            .take_if(|first| first.len() <= most && length == Some(first.len() as u64))?;
+        if self.file.still_there() {
+            let same = self.file.state().is_ok_and(|now| now == self.state);
+            return Some((first, !same));
+        }
+        self.first = Some(first);
+        None
+    }
+
     /// The next of it. At its end, or once it is broken, this isn't asked again.
     pub(crate) fn next(&mut self) -> Read {
         let next = self.read_next();

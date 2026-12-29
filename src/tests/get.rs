@@ -376,7 +376,7 @@ async fn a_file_that_changes_as_it_is_read_says_so() {
         within(getting.next()).await.expect("got").expect("a piece");
         change(&mut it.disk.lock().unwrap());
         let (came, _, ended) = all(&mut getting).await;
-        (came.len() + 16_384, ended, getting.was_changed())
+        (came.len() + 8192, ended, getting.was_changed())
     };
     let written = change(|it| it.time += 1).await;
     assert_eq!(written, (20_000_000, Ok(()), true));
@@ -464,7 +464,7 @@ async fn a_file_is_read_no_faster_than_it_is_taken_and_ends_with_its_offer_or_th
     within(getting.next()).await.expect("got");
     idle().await;
     let ahead = it.read.load(Ordering::SeqCst);
-    assert!(ahead <= 5 << 20, "{ahead} were read for one that was taken");
+    assert!(ahead <= 9 << 20, "{ahead} were read for one that was taken");
     drop(getting);
     idle().await;
     assert_eq!(it.read.load(Ordering::SeqCst), ahead);
@@ -514,6 +514,41 @@ fn opened(file: u64, length: Option<u64>, from: u64) -> ask::Answering {
         from,
     }
     .into()
+}
+
+/// A file with three bytes, in one message.
+fn all_of(file: u64, altered: bool) -> ask::Answering {
+    files::Brief {
+        file,
+        changed: 0,
+        etag: Vec::new(),
+        altered,
+        data: b"abc".to_vec(),
+    }
+    .into()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_that_comes_in_one_message_is_as_any_other() {
+    let offer = Description::new([0; 16], "");
+    let answers: [Answering; 2] = [|| all_of(1, false), || all_of(1, true)];
+    for (altered, answer) in [false, true].into_iter().zip(answers) {
+        let giver = says(vec![|| file(1, 20), answer], vec![]);
+        let (taker, _running, _session) = joined_with(giver).await;
+        let get = |most| within(taker.get(&offer, &at("a"), Want::Whole, most));
+        let mut getting = get(3).await.expect("got");
+        // How it is now, and not how it was listed.
+        assert_eq!((getting.length(), getting.at()), (Some(3), 0));
+        assert!(!getting.was_changed());
+        let piece = within(getting.next()).await;
+        assert_eq!(piece, Ok(Some(Piece::Data(b"abc".to_vec()))));
+        assert_eq!(getting.at(), 3);
+        for _ in 0..2 {
+            assert_eq!(within(getting.next()).await, Ok(None));
+        }
+        assert_eq!(getting.was_changed(), altered);
+        assert_eq!(get(2).await.err(), Some(NotGot::TooLong));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -580,7 +615,9 @@ async fn a_giver_that_answers_something_else_is_not_believed() {
     let done: Answering = || ask::Answering::Done;
     let another: Answering = || opened(2, Some(20), 0);
     let had_another: Answering = || files::Had { file: 2 }.into();
-    let cases: [(Vec<Answering>, Want, Result<u64, NotGot>); 13] = [
+    let brief: Answering = || all_of(1, false);
+    let brief_another: Answering = || all_of(2, false);
+    let cases: [(Vec<Answering>, Want, Result<u64, NotGot>); 20] = [
         (vec![one, from_5], rest(b"", 5), Ok(5)),
         (vec![one, from_5], rest(b"", 6), Err(NotGot::Fault)),
         (vec![one, from_5], rest(b"x", 5), Err(NotGot::Changed)),
@@ -601,6 +638,13 @@ async fn a_giver_that_answers_something_else_is_not_believed() {
         ),
         (vec![one, another], whole.clone(), Err(NotGot::Fault)),
         (vec![one, same], whole.clone(), Err(NotGot::Fault)),
+        (vec![one, brief], whole.clone(), Ok(0)),
+        (vec![one, brief], Want::Unless(etag(b"x")), Ok(0)),
+        (vec![one, brief], rest(b"", 0), Ok(0)),
+        (vec![one, brief], rest(b"", 1), Err(NotGot::Fault)),
+        (vec![one, brief], rest(b"x", 0), Err(NotGot::Changed)),
+        (vec![one, brief], rest(b"x", 1), Err(NotGot::Changed)),
+        (vec![one, brief_another], whole.clone(), Err(NotGot::Fault)),
         (vec![done], whole, Err(NotGot::Fault)),
     ];
     for (n, (answers, want, ends)) in cases.into_iter().enumerate() {

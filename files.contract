@@ -3,6 +3,11 @@
 #
 # An offer is known by 16 random bytes, which the giver's application sends in a message of its own. design/asking.md says
 # what each message is for, and when the giver sends it.
+#
+# An address is the names from the offer down, with a slash between each two, and is empty for the offer itself. A name is
+# any bytes but a slash and a zero, and is not "." or "..". Changed is nanoseconds from the start of 1970 in UTC, as 64-bit
+# two's complement. Gone says that something isn't there any more, and otherwise it can't be read. A reason is for a person
+# to read.
 kind ask = taker:Ask(offer exact 16, levels u64, contents bool, entries u64, bytes u64) asking
 asking = taker:Start(address bytes 32768) asking
        / taker:Have(address bytes 32768, etag bytes 64, from u64) asking
@@ -15,18 +20,19 @@ answering = giver:Folder(entry u64, under u64, name bytes 1024, link bool) answe
           / giver:Unread(under u64, name bytes 1024, link bool, reason text 1024) answering
           / giver:Listed(folder u64) answering
           / giver:Cut(folder u64, gone bool, reason text 1024) answering
+          / giver:Brief(file u64, changed u64, etag bytes 64, altered bool, data bytes 8192) answering
           / giver:Opened(file u64, sized bool, length u64, changed u64, etag bytes 64, from u64) reading
           / giver:Had(file u64) answering
           / giver:Same(file u64, first u64) answering
           / giver:Unopened(file u64, gone bool, reason text 1024) answering
           / giver:Done / giver:TooMany / giver:TooLong / giver:Unoffered
 
-reading = giver:Data(data bytes 16384) reading
+reading = giver:Data(data bytes 8192) reading
         / giver:Gap(length u64) reading
         / giver:Whole(altered bool) answering
         / giver:Broken(gone bool, reason text 1024) answering
         / giver:TooLong / giver:Unoffered
 
 limit ask 16
-pace ask giver 256
+pace ask giver 1024
 cancel ask taker 0
