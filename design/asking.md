@@ -52,16 +52,16 @@ reading = giver:Data(data bytes 16384) reading
 kind contents = giver:Contents(ask u64, file u64, sized bool, length u64, changed u64, etag bytes 64, from u64) coming
 coming = giver:Data(data bytes 16384) coming
        / giver:Gap(length u64) coming
-       / giver:Whole(altered bool) / giver:Broken(gone bool, reason text 1024)
-       / giver:TooLong / giver:Unoffered
+       / giver:Whole(altered bool) / giver:Broken(gone bool, reason text 1024) / giver:TooLong
 
-limit ask 16
+limit ask 8
 pace ask giver 256
 cancel ask taker 0
 
-limit contents 16
+limit contents 8
 pace contents giver 64
 cancel contents taker 0
+cancel contents giver 0
 
 precede ask contents
 ```
@@ -110,8 +110,7 @@ so:
 
 - **`Unopened`:** it can't be read, or is gone.
 - **`Had`:** the taker has all of it, by the `Have` for its address, and it still has that etag.
-- **`Same`:** it is the file that is sent whole as entry `first`, or that the taker had there, by another name or from
-  another start, with the same etag.
+- **`Same`:** it is the file of entry `first`, by another name or from another start, with the same etag.
 - **`Apart`:** it comes in a `contents` of its own. With `apart` 0, none does.
 - **`Opened`:** it comes here now.
 
@@ -125,7 +124,7 @@ After either come **`Data`**, the next bytes, and **`Gap`**, this many bytes tha
   of the old and some of the new.
 - **`Broken`:** no more of it can be read, or it was moved out from where it was. The giver goes on to the next file.
 
-`TooLong` and `Unoffered` can end a file part-way too, as they end the answer.
+`TooLong` can end a file part-way too, and so can the end of the offer.
 
 ### What the taker can count on
 
@@ -133,30 +132,34 @@ The giver chooses the order, and which files are `Apart`. The taker goes by thes
 
 - **A folder comes before what is in it,** and its `Listed` or `Cut` after all of that.
 - **An entry comes before what becomes of it,** and each `File` has one outcome, where contents are asked for.
-- **`first` is a `File` that has come already.**
+- **`first` is a `File` that has had its `Had`, `Opened` or `Apart` already.**
 
 Portal keeps the order within a stream, and not between two, so a taker of several has more to do:
 
 - **A `Contents` can come before the `File` that it is of,** or its `Apart`. The taker takes no more of it until it has
   had both.
-- **`Same` can come before all of the first has.** The taker waits for that. If the first doesn't come whole after all,
-  the library asks for the other by itself. If the application stopped the first, it has neither.
+- **`Same` can come before all of the first has.** The file stays Waiting until the first is Saved. The taker goes on
+  taking the `ask` meanwhile.
 - **The answer is over** once the `ask` has ended, and each file that was `Apart` has. The giver opens one `contents`
-  for each `Apart`, right after it. Where the `ask` ends with `Unoffered`, all of it is over at once.
-- **To stop one file that is apart,** the taker cancels its `contents`. The others and the entries go on. A small file
-  isn't stopped by itself.
-- **To stop all of it,** the taker cancels the `ask`, and each of its `contents`, also those that arrive afterwards. The
-  giver ends them too once the `ask` is cancelled.
+  for each `Apart`, right after it.
+- **To stop one file,** the taker cancels its `contents`, once that comes if it hasn't yet. What comes of it in the
+  `ask` is dropped. The others and the entries go on.
+- **To stop all of it,** the taker cancels the `ask`, and each `contents` that is open for it or arrives later.
+- **The giver cancels a `contents`** when the offer ends, or once the taker has cancelled the `ask`.
 
 ### How the answer ends
 
-- **`Done`:** these were all the entries, and each file was sent here or said to be `Apart`.
+- **`Done`:** these were all the entries, and each file has had its outcome here.
 - **`TooMany`** or **`TooLong`:** there is more than `entries` or `bytes` allow.
-- **`Unoffered`:** there is no such offer now.
+- **`Unoffered`:** there is no such offer now. The taker takes a `contents` that the giver cancels for the same.
+
+`bytes` counts what is in `Data` over all the streams. A file that is `Apart` can come to that limit after the `ask` has
+ended with `Done`, so the application is told `TooLong` if the `ask` or any `contents` ended with it.
 
 The `pace` lets the giver send so many messages more than the taker has taken: about 4 MB of small files in an `ask`,
 and 1 MB in each `contents`. Without one, a giver would read as fast as its disk can, and hold in memory all that the
-connection hasn't carried yet. `ask` takes precedence, so entries come at once though large files are on their way.
+connection hasn't carried yet. `ask` takes precedence, so entries come at once though large files are on their way: room
+in the session's window is kept for eight asks, and the files that are `Apart` share the rest.
 
 ## How the giver goes about it
 
@@ -173,18 +176,25 @@ flowchart LR
 ```
 
 Whatever it chooses, it keeps to [what the taker can count on](#what-the-taker-can-count-on) and to the ask's limits.
-Within those, it goes by these, the first that applies first:
+Within those, it goes by these rules:
 
 1. **Send nothing that needn't be.** What the taker has is `Had`, and what is sent once is `Same`.
-2. **Send what is ready, if there is room for it.** So a slow disk doesn't keep the connection idle.
-3. **Read small files before large ones,** and send them in the `ask`. More of them are whole if it is cut off. A small
-   file has 65,536 bytes at most, and is read before any of it is sent, so that a slow one doesn't hold up the entries.
-4. **Read large files beside each other,** in streams of their own, in the order that they were found. There are as many
-   at once as the ask allows, and no more than the giver's application does.
-5. **List more folders** while fewer than 1,000 files wait to be read. It goes through a folder and all that is below it
-   before the next beside it, so that folders are whole one after another, and few are remembered.
-6. **Leave a file that can't be read well for last.** Once a read has failed in one, it goes on only when no other is
-   left to read. Then only one is read at a time, which is faster and does less harm on a disk that is failing.
+2. **Send what is ready, whenever there is room for it.** So a slow disk doesn't keep the connection idle.
+3. **Read small files before anything else,** and send them in the `ask`. More of them are whole if it is cut off. A
+   file is small if its end is within its first 65,536 bytes. It is read before any of it is sent, so that a slow one
+   doesn't hold up the entries.
+4. **Otherwise list on,** while fewer than 1,000 files wait to be read. That can be part-way through a folder. It goes
+   through a folder and all that is below it before the next beside it, so that folders are whole one after another, and
+   few are remembered.
+5. **Beside those, read large files,** each in a stream of its own, in the order that they were found. There are as many
+   at once as the ask allows, and no more than the giver's application does. One is `Apart` once there is a stream for
+   it, and asks that wait for one take turns. With `apart` 0, a large file is read in the `ask`, once no small one
+   waits.
+6. **Let a file wait in which a read has failed,** while another that has its stream can go on. From then on, one file
+   is read at a time, which is faster and does less harm on a disk that is failing.
+
+Rules 3 and 4 do one thing at a time between them. What was read and isn't sent yet is at most 4 MiB, and then nothing
+more is read until some of it is.
 
 They are simple on purpose. A better way to go about an ask can take their place, with no change to the contract or to
 the taker.
@@ -225,7 +235,7 @@ flowchart TB
 
     file[File] --> waiting
     waiting -- "Opened, or Contents" --> under
-    waiting -- "Had, or Same" --> saved
+    waiting -- "Had, or Same and<br/>the first is Saved" --> saved
     waiting -- "Unopened" --> missing
     under -- "all came, and it has its name" --> saved
     under -- "no more can come" --> missing
@@ -234,8 +244,10 @@ flowchart TB
 
 - **Several files can be Under way at once,** as many as are `Apart` and one more.
 - **A file that is Under way is one [`Saving`](saving.md),** with all that can become of it there.
-- **A file that is `Same`** is made here from the one that was saved. An address that comes twice, from two starts, is
-  one file here.
+- **A file that is `Same`** is made here once the first is Saved. If that is Missing or Stopped, this one stays Waiting,
+  and going on gets it.
+- **An address that comes twice,** from two starts, is one file here. If it comes again while it is Under way, the taker
+  stops the second.
 - **A file that was Saved from an earlier answer** starts as Saved, and only `Opened` with another etag changes that. If
   it comes again with the same etag, because the giver had forgotten the `Have`, what comes is dropped.
 - **The application is told of the rest too:** each `Absent`, `Unread` and `Other`, each folder that was `Cut`, and each
