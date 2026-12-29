@@ -54,7 +54,8 @@ for a person to read.
 
 ### What the taker sends
 
-- **`Ask`:** `levels` is how many levels down to go from each start, and the largest `u64` for all. `entries` and `bytes` are the most to
+- **`Ask`:** `levels` is how many levels down to go from each start: 0 is the start alone, 1 what is in it too, and the largest `u64` all of it.
+  `entries` and `bytes` are the most to
   send of each: `entries` counts the messages that have a name, and `bytes` what is in `Data`.
 - **`Start`:** a place to start at.
 - **`Have`:** the taker has the file at this address, with this etag, as far as the byte numbered `from`.
@@ -73,19 +74,21 @@ the number of the folder that an entry is in.
 - **`Listed`** says that this was all of a folder, and **`Cut`** that the rest of it can't be read, or that it is gone. One of the two comes
   for each folder that the giver goes into.
 
-The giver goes into a folder if it is a start, or if the levels reach it and its name is not of a link. A folder that only a link leads to
-can be above the start, or have its own name elsewhere in the answer. An application that wants what is in it asks for it as a start.
+A folder that is some levels below its start is gone into if `levels` is more than that, and the start itself if `levels` isn't 0. The starts
+have no `Listed` of their own. A folder is not gone into by a link, unless that is a start: it can be above the start, or have its own name
+elsewhere in the answer. An application that wants what is in it asks for it as a start.
 
 ### The contents that the giver sends
 
-Where contents are asked for, each `File` gets one of these four, by its number:
+Where contents are asked for, each `File` gets one of these, by its number. It is the first of them that is so:
 
-- **`Opened`:** it comes now, from the byte numbered `from`. That is what the `Have` for this address said, if the etag is still the same,
-  and 0 otherwise. The rest is how the file is as it is opened, which can differ from what `File` said. Where `sized` is false, the giver
-  can't tell the length, and `length` is 0.
-- **`Had`:** the taker has all of it, by its `Have`.
-- **`Same`:** it is the file that came whole as entry `first`, or that the taker had, by another name.
 - **`Unopened`:** it can't be read, or is gone.
+- **`Had`:** the taker has all of it, by the `Have` for its address, and it still has that etag.
+- **`Same`:** it came whole as entry `first`, or the taker had it there, by another name or from another start, and it still has the etag that it
+  had then.
+- **`Opened`:** it comes now, from the byte numbered `from`. That is what the `Have` for its address said, if it still has that etag, and 0
+  otherwise. The rest is how the file is as it is opened, which can differ from what `File` said. Where `sized` is false, the giver can't tell
+  the length, and `length` is 0.
 
 After `Opened` come **`Data`**, the next bytes, and **`Gap`**, this many bytes that can't be read, until one of:
 
@@ -107,20 +110,18 @@ stream by its bytes, and Portal Contracts holds one message of a conversation at
 ```mermaid
 flowchart TB
     go([Go]) --> starts[Send an entry<br/>for each start]
-    starts --> contents{Are contents<br/>asked for?}
-    contents -- yes --> read["Send the contents of<br/>each file just sent (below)"]
-    contents -- no --> more
-    read --> more{Is there more in<br/>the folder it is in?}
-    more -- yes --> list[Send its next entries,<br/>1,000 at most]
-    list --> contents
-    more -- no --> ended[Listed, or Cut]
-    ended --> next{Is there a folder<br/>yet to go into?}
-    next -- yes --> into[Go into the next]
-    into --> more
+    starts --> first["Send the contents of<br/>each file among them (below)"]
+    first --> next{Is there a folder<br/>yet to go into?}
     next -- no --> done([Done])
+    next -- yes --> list[Send its next entries,<br/>1,000 at most]
+    list --> read["Send the contents of<br/>each file among them (below)"]
+    read --> more{Is there more<br/>in this folder?}
+    more -- yes --> list
+    more -- no --> ended[Listed, or Cut]
+    ended --> next
 ```
 
-It goes through a folder and all that is below it before the next folder beside it. The entries come before the contents of the files among
+Where contents aren't asked for, the giver leaves out those two steps. It goes through a folder and all that is below it before the next folder beside it. The entries come before the contents of the files among
 them, so the taker can say how much is to come of those.
 
 What becomes of one file:
@@ -131,9 +132,9 @@ flowchart TB
     open -- no --> unopened([Unopened])
     open -- yes --> has{Is there a Have for its<br/>address, with its etag?}
     has -- "yes, for all of it" --> had([Had])
-    has -- "yes, for some of it" --> rest[Opened, from there]
-    has -- no --> sent{Did it come whole<br/>by another name?}
+    has -- "for some of it, or no" --> sent{Did it come whole<br/>already, as it is now?}
     sent -- yes --> same([Same])
+    sent -- "no, but there is<br/>a Have for some of it" --> rest[Opened, from there]
     sent -- no --> whole[Opened, from 0]
     rest & whole --> reading[Data and Gap]
     reading -- "its end" --> all([Whole])
@@ -165,7 +166,9 @@ flowchart TB
 ```
 
 - **A file that is Under way is one [`Saving`](saving.md),** with all that can become of it there.
-- **A file that is `Same`** is made here from the one that was saved.
+- **A file that is `Same`** is made here from the one that was saved. An address that comes twice, from two starts, is one file here.
+- **A file that was Saved from an earlier answer** starts as Saved, and only `Opened` with another etag changes that. If it comes again with the
+  same etag, because the giver had forgotten the `Have`, what comes is dropped.
 - **The application is told of the rest too:** each `Absent`, `Unread` and `Other`, each folder that was `Cut`, and each that a link leads to.
 - **However the ask ends before `Done`,** a file that is Waiting or Under way stays so, and isn't Missing. That is so if the session ended,
   the application stopped it, a limit was reached, or this computer's disk is full.
@@ -174,9 +177,10 @@ To go on, the application asks for the same again, and the library adds a `Have`
 Saved, and as far as it got of one that is Under way or `Broken`. The application chooses:
 
 - **when** to go on
-- **whether to get again** a file that has gaps, or that was altered as it was read. The library then leaves out its `Have`.
+- **whether to get again** a file that has gaps, or that was altered as it was read. The library then leaves out the `Have`
+  of each name that it knows for that file.
 - **what to do after `TooMany`.** To ask for the same again ends in the same place, so it asks for more entries, or for one of the folders at a
-  time. After `TooLong`, the same ask goes on from there.
+  time. After `TooLong`, the same ask goes on from there. If that brought nothing new, it does the same.
 
 A file whose etag is another by then comes whole. If the older one is Saved, it stays, and the new one is saved beside it. If it was only
 partly here, that part is deleted.
