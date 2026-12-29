@@ -2,8 +2,8 @@
 //! Saves a file that is got in a folder of this computer's.
 
 use std::fmt;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::fs::{File, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -13,31 +13,33 @@ use tokio::task::{JoinError, JoinHandle, spawn_blocking};
 
 use crate::address::Name;
 use crate::getting::{Getting, NotGot, Piece, Want};
-use crate::kept::{Kept, KeptAs, KeptPart, written};
+use crate::kept::{Kept, KeptAs, KeptPart};
 use crate::names;
 use crate::taker::Etag;
-
-/// What a file is called until all of it has come.
-const PART: &str = ".part";
-
-/// How much of the end of what has come is kept, to know the file again by.
-const END: u64 = 4096;
 
 /// How many names are tried for a file before it is given up.
 const TRIES: usize = 10_000;
 
 /// A file being saved, which goes on from where it was, in another session too, if it is cut off.
 ///
-/// Until all of the file has come, what there is of it is in a file of its own, with `.part` after its name. That stays when
-/// this is dropped.
+/// Until all of the file has come, what there is of it is in a file of its own, which has `.part` at the end of its name. That
+/// stays when this is dropped.
 pub struct Saving {
     folder: PathBuf,
     name: Name,
     part: Option<Part>,
-    /// The steps that make the file, and that give it its name. Each goes on though no one waits for it, so what comes of it
-    /// is asked for here before anything else is done.
-    starting: Option<JoinHandle<io::Result<New>>>,
-    ending: Option<JoinHandle<io::Result<Saved>>>,
+    step: Option<Step>,
+}
+
+/// What is being done to the file. It goes on though no one waits for it, so what comes of it is taken up before anything else
+/// is done.
+enum Step {
+    /// The file is made for what has this etag.
+    Start(JoinHandle<io::Result<New>>, Etag),
+    Write(JoinHandle<io::Result<()>>),
+    Sync(JoinHandle<io::Result<()>>),
+    /// The file is given its name.
+    End(JoinHandle<io::Result<Saved>>),
 }
 
 /// What has been saved of a file.
@@ -95,8 +97,7 @@ impl Saving {
             folder: folder.into(),
             name,
             part: None,
-            starting: None,
-            ending: None,
+            step: None,
         }
     }
 
@@ -137,119 +138,140 @@ impl Saving {
         mut getting: Getting<S>,
         mut far: impl FnMut(u64),
     ) -> Result<Saved, NotSaved> {
-        self.settle().await?;
+        // All of it had come, and no one waited to hear.
+        if let Some(saved) = self.saved().await? {
+            return Ok(saved);
+        }
         let goes_on = |part: &Part| part.at == getting.at() && part.etag == *getting.etag();
         if !self.part.as_ref().is_some_and(goes_on) {
             if getting.at() > 0 {
                 return Err(NotSaved::NotTheRest);
             }
             self.discard().await?;
-            self.start(getting.etag().clone()).await?;
+            let (folder, name) = (self.folder.clone(), self.name.clone());
+            let new = spawn_blocking(move || create(&folder, &name));
+            self.step = Some(Step::Start(new, getting.etag().clone()));
+            self.settle().await?;
         }
-        // All of it had come, and no one waited to hear.
-        if let Some(saved) = self.saved() {
-            return Ok(saved);
-        }
-        let Some(part) = &mut self.part else {
-            return Err(NotSaved::NotTheRest);
-        };
-        let Is::Coming { path, file } = &part.is else {
-            return Err(NotSaved::NotTheRest);
-        };
-        far(part.at);
+        far(getting.at());
         while let Some(piece) = getting.next().await.map_err(NotSaved::NotGot)? {
             match piece {
                 Piece::Data(data) => {
-                    let (file, at) = (file.clone(), part.at);
-                    let length = data.len() as u64;
-                    working(spawn_blocking(move || write_all_at(&file, &data, at))).await?;
-                    part.at += length;
+                    let (_, file) = self.coming()?;
+                    let (at, length) = (self.at(), data.len() as u64);
+                    let write = spawn_blocking(move || write_all_at(&file, &data, at));
+                    self.step = Some(Step::Write(write));
+                    self.settle().await?;
+                    self.came(length, false);
                 }
-                Piece::Gap(length) => {
-                    match part.gaps.last_mut() {
-                        Some(gap) if gap.at + gap.length == part.at => gap.length += length,
-                        _ => part.gaps.push(Gap {
-                            at: part.at,
-                            length,
-                        }),
-                    }
-                    part.at += length;
-                }
+                Piece::Gap(length) => self.came(length, true),
             }
-            far(part.at);
+            far(getting.at());
         }
+        let (path, file) = self.coming()?;
         let last = Last {
-            file: file.clone(),
-            path: path.clone(),
-            length: part.at,
-            gaps: part.gaps.clone(),
+            file,
+            path,
+            length: self.at(),
+            gaps: self.gaps().to_vec(),
             folder: self.folder.clone(),
             name: self.name.clone(),
             time: getting.changed(),
             changed: getting.was_changed(),
         };
-        self.ending = Some(spawn_blocking(move || last.end()));
-        self.settle().await?;
-        self.saved().ok_or(NotSaved::NotTheRest)
+        self.step = Some(Step::End(spawn_blocking(move || last.end())));
+        self.saved().await?.ok_or(NotSaved::NotTheRest)
     }
 
-    /// Makes the file for what comes.
-    async fn start(&mut self, etag: Etag) -> io::Result<()> {
-        let (folder, name) = (self.folder.clone(), self.name.clone());
-        let starting = self
-            .starting
-            .insert(spawn_blocking(move || create(&folder, &name)));
-        let new = working(starting).await;
-        self.starting = None;
-        if let Some((path, file)) = new?.0.take() {
-            self.part = Some(Part {
-                etag,
-                at: 0,
-                gaps: Vec::new(),
-                is: Is::Coming {
-                    path,
-                    file: Arc::new(file),
-                },
-            });
+    /// How many bytes there are of it.
+    fn at(&self) -> u64 {
+        self.part.as_ref().map_or(0, |part| part.at)
+    }
+
+    /// The file that what comes is written to, and where it is.
+    fn coming(&self) -> Result<(PathBuf, Arc<File>), NotSaved> {
+        match self.part.as_ref().map(|part| &part.is) {
+            Some(Is::Coming { path, file }) => Ok((path.clone(), file.clone())),
+            _ => Err(NotSaved::NotTheRest),
         }
-        Ok(())
     }
 
-    /// Waits for the steps that no one waited for, and takes up what came of them.
+    /// Counts what came next.
+    fn came(&mut self, length: u64, gap: bool) {
+        let Some(part) = &mut self.part else {
+            return;
+        };
+        if gap {
+            match part.gaps.last_mut() {
+                Some(gap) if gap.at + gap.length == part.at => gap.length += length,
+                _ => part.gaps.push(Gap {
+                    at: part.at,
+                    length,
+                }),
+            }
+        }
+        part.at += length;
+    }
+
+    /// Waits for the step that is being done, and takes up what comes of it.
     async fn settle(&mut self) -> io::Result<()> {
-        if let Some(starting) = &mut self.starting {
-            // Dropped, it deletes the file that it made.
-            drop(working(starting).await);
-            self.starting = None;
-        }
-        if let Some(ending) = &mut self.ending {
-            let ended = working(ending).await;
-            self.ending = None;
-            // Either it has its name, or it was deleted because the disk didn't keep all of it.
-            match (ended, &mut self.part) {
-                (Ok(saved), Some(part)) => part.is = Is::Saved(saved),
-                (Ok(_), None) => {}
-                (Err(why), _) => {
-                    self.part = None;
-                    return Err(why);
+        let done = match &mut self.step {
+            None => Ok(()),
+            Some(Step::Write(write)) => working(write).await,
+            Some(Step::Start(new, etag)) => working(new).await.map(|mut new| {
+                self.part = new.0.take().map(|(path, file)| Part {
+                    etag: etag.clone(),
+                    at: 0,
+                    gaps: Vec::new(),
+                    is: Is::Coming {
+                        path,
+                        file: Arc::new(file),
+                    },
+                });
+            }),
+            // Where these fail, the file was deleted, because the disk didn't keep all of it.
+            Some(Step::Sync(sync)) => working(sync).await.inspect_err(|_| self.part = None),
+            Some(Step::End(end)) => match working(end).await {
+                Ok(saved) => {
+                    if let Some(part) = &mut self.part {
+                        part.is = Is::Saved(saved);
+                    }
+                    Ok(())
                 }
-            }
-        }
-        Ok(())
+                Err(why) => {
+                    self.part = None;
+                    Err(why)
+                }
+            },
+        };
+        self.step = None;
+        done
     }
 
-    /// The file that was saved, once, if it was.
-    fn saved(&mut self) -> Option<Saved> {
-        match self.part.take()? {
-            Part {
-                is: Is::Saved(saved),
-                ..
-            } => Some(saved),
-            part => {
-                self.part = Some(part);
-                None
-            }
-        }
+    /// As [`Saving::settle`], for a step that was left as this was stopped.
+    async fn take_up(&mut self) -> io::Result<()> {
+        let written = matches!(self.step, Some(Step::Write(_)));
+        let done = self.settle().await;
+        // What was being written isn't counted, and is got again.
+        if written { Ok(()) } else { done }
+    }
+
+    /// The file, if all of it had come as [`Saving::save`] was stopped, or as this was kept, so that no one has heard. It is told
+    /// once, here or by `save`.
+    ///
+    /// # Errors
+    ///
+    /// This computer's disk didn't keep it, and this starts over.
+    pub async fn saved(&mut self) -> io::Result<Option<Saved>> {
+        self.take_up().await?;
+        let saved = self
+            .part
+            .take_if(|part| matches!(part.is, Is::Saved(_)))
+            .map(|part| part.is);
+        Ok(match saved {
+            Some(Is::Saved(saved)) => Some(saved),
+            _ => None,
+        })
     }
 
     /// Has the disk keep what has come, and gives bytes for the application to store, to go on from here with after this
@@ -260,10 +282,14 @@ impl Saving {
     ///
     /// # Errors
     ///
-    /// The disk didn't keep it, and this starts over; or the system can't say where it is or read its end, and this can be
-    /// gone on with.
+    /// The disk didn't keep it. What had come is deleted, and this starts over.
     pub async fn keep(&mut self) -> io::Result<Vec<u8>> {
-        self.settle().await?;
+        self.take_up().await?;
+        if let Ok((path, file)) = self.coming() {
+            let sync = spawn_blocking(move || sync(&file, &path));
+            self.step = Some(Step::Sync(sync));
+            self.settle().await?;
+        }
         // The program can be started elsewhere the next time.
         let folder = std::path::absolute(self.folder.join("."))?;
         let mut kept = Kept {
@@ -279,19 +305,7 @@ impl Saving {
                 let (renamed, changed) = (saved.renamed, saved.changed);
                 (&saved.path, KeptAs::Saved { renamed, changed })
             }
-            Is::Coming { path, file } => {
-                let (file, at) = (file.clone(), path.clone());
-                let synced = working(spawn_blocking(move || sync(&file, &at))).await;
-                if let Err(why) = synced {
-                    self.part = None;
-                    return Err(why);
-                }
-                let (at, to) = (path.clone(), written(part.at, &part.gaps));
-                let end = working(spawn_blocking(move || {
-                    read(&mut File::open(at)?, to, to.min(END))
-                }));
-                (path, KeptAs::Coming { end: end.await? })
-            }
+            Is::Coming { path, .. } => (path, KeptAs::Coming),
         };
         kept.part = Some(KeptPart {
             etag: part.etag.0.clone(),
@@ -303,46 +317,21 @@ impl Saving {
         Ok(kept.to_bytes())
     }
 
-    /// Takes up a file from what [`Saving::keep`] gave. If what had come of it is there no more, or isn't as it was, this
-    /// leaves whatever is there alone, and starts over: [`Saving::part`] is none.
+    /// Takes up a file from what [`Saving::keep`] gave. If what had come of it is there no more, this starts over:
+    /// [`Saving::part`] is none.
     ///
     /// # Errors
     ///
-    /// The bytes are none that `keep` gave, or are from another version that this one can't read, which is
-    /// [`io::ErrorKind::InvalidData`]; or the system can't open what had come.
+    /// - [`io::ErrorKind::InvalidData`]: the bytes are none that `keep` gave, or are from another version that this one can't
+    ///   read.
+    /// - [`io::ErrorKind::WouldBlock`]: another `Saving` has this file, in this program or another.
+    /// - Others: the system can't open what had come.
     pub async fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
         let kept = Kept::from_bytes(bytes).ok_or(io::ErrorKind::InvalidData)?;
         let mut saving = Self::new(kept.folder, kept.name);
-        let Some(part) = kept.part else {
-            return Ok(saving);
-        };
-        let to = part.written();
-        let KeptPart {
-            etag,
-            at,
-            gaps,
-            path,
-            is,
-        } = part;
-        let is = match is {
-            KeptAs::Saved { renamed, changed } => Is::Saved(Saved {
-                path,
-                renamed,
-                gaps: gaps.clone(),
-                changed,
-            }),
-            KeptAs::Coming { end } => {
-                let from = path.clone();
-                let opened = working(spawn_blocking(move || open_again(&from, to, &end, at)));
-                let Some(file) = opened.await? else {
-                    return Ok(saving);
-                };
-                let file = Arc::new(file);
-                Is::Coming { path, file }
-            }
-        };
-        let etag = Etag(etag);
-        saving.part = Some(Part { etag, at, gaps, is });
+        if let Some(part) = kept.part {
+            saving.part = working(spawn_blocking(move || open_again(part))).await?;
+        }
         Ok(saving)
     }
 
@@ -352,9 +341,9 @@ impl Saving {
     ///
     /// The system can't. It is still there, and this can be tried again.
     pub async fn discard(&mut self) -> io::Result<()> {
-        // Whatever came of it as it ended, there is no part of the file any more.
-        let _ = self.settle().await;
-        let Some(path) = self.part().map(Path::to_owned) else {
+        // Whatever came of a step, what matters is what there is now.
+        let _ = self.take_up().await;
+        let Ok((path, _)) = self.coming() else {
             self.part = None;
             return Ok(());
         };
@@ -391,6 +380,9 @@ impl Last {
             return Err(why);
         }
         let (path, renamed) = place(&self.path, &self.folder, &self.name)?;
+        // The application is told that it has its name, so the disk is to keep that too. Some systems can't be asked to.
+        #[cfg(unix)]
+        let _ = File::open(&self.folder).and_then(|folder| folder.sync_all());
         Ok(Saved {
             path,
             renamed,
@@ -419,27 +411,53 @@ fn sync(file: &File, path: &Path) -> io::Result<()> {
     })
 }
 
-/// The `length` bytes of a file before the one numbered `to`.
-fn read(file: &mut File, to: u64, length: u64) -> io::Result<Vec<u8>> {
-    file.seek(SeekFrom::Start(to - length))?;
-    let mut data = Vec::new();
-    file.take(length).read_to_end(&mut data)?;
-    Ok(data)
+/// Has the file for as long as it is open, so that nothing else goes on with it meanwhile. Not every file system can do that.
+fn claim(file: &File) -> io::Result<()> {
+    match file.try_lock() {
+        Err(TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
+        _ => Ok(()),
+    }
 }
 
-/// Opens the file at `path` to go on from the byte numbered `at`, if its bytes before the one numbered `to` are still `end`.
-/// All after those is zeros then.
-fn open_again(path: &Path, to: u64, end: &[u8], at: u64) -> io::Result<Option<File>> {
-    let mut file = match File::options().read(true).write(true).open(path) {
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
-        opened => opened?,
+/// What was kept, if it is there still. What came to the file after that is zeros then.
+fn open_again(kept: KeptPart) -> io::Result<Option<Part>> {
+    let there = |length: u64| match std::fs::metadata(&kept.path) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(false),
+        there => there.map(|there| there.is_file() && there.len() >= length),
     };
-    if read(&mut file, to, end.len() as u64)? != end {
-        return Ok(None);
-    }
-    file.set_len(to)?;
-    file.set_len(at)?;
-    Ok(Some(file))
+    let to = kept.written();
+    let is = match kept.is {
+        KeptAs::Saved { renamed, changed } => {
+            if !there(kept.at)? {
+                return Ok(None);
+            }
+            Is::Saved(Saved {
+                path: kept.path,
+                renamed,
+                gaps: kept.gaps.clone(),
+                changed,
+            })
+        }
+        KeptAs::Coming => {
+            if !there(to)? {
+                return Ok(None);
+            }
+            let file = File::options().write(true).open(&kept.path)?;
+            claim(&file)?;
+            file.set_len(to)?;
+            file.set_len(kept.at)?;
+            Is::Coming {
+                path: kept.path,
+                file: Arc::new(file),
+            }
+        }
+    };
+    Ok(Some(Part {
+        etag: Etag(kept.etag),
+        at: kept.at,
+        gaps: kept.gaps,
+        is,
+    }))
 }
 
 /// What comes of `work` that holds nothing else up.
@@ -447,13 +465,15 @@ async fn working<T>(work: impl Future<Output = Result<io::Result<T>, JoinError>>
     work.await.unwrap_or_else(|why| Err(io::Error::other(why)))
 }
 
-/// Makes a new file for what comes, under a name that nothing has.
+/// Makes a new file for what comes. Its name is random in part, so that no other file has it, then or later.
 fn create(folder: &Path, name: &Name) -> io::Result<New> {
-    first_free(|nth| {
-        let path = folder.join(names::here(name, nth, PART));
-        let file = File::options().write(true).create_new(true).open(&path)?;
-        Ok(New(Some((path, file))))
-    })
+    let mut mark = [0; 8];
+    getrandom::fill(&mut mark).map_err(io::Error::other)?;
+    let end = format!(".{:016x}.part", u64::from_le_bytes(mark));
+    let path = folder.join(names::here(name, 1, &end));
+    let file = File::options().write(true).create_new(true).open(&path)?;
+    claim(&file)?;
+    Ok(New(Some((path, file))))
 }
 
 /// Gives the file at `from` its name in `folder`, or the first like it that nothing has, and says whether that is another.
@@ -618,12 +638,32 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn what_the_disk_doesnt_keep_as_it_is_to_be_kept_is_deleted() {
+        for waited in [true, false] {
+            let folder = tempfile::tempdir().expect("a folder");
+            std::fs::write(folder.path().join("a.part"), "1").expect("written");
+            let mut saving = coming(folder.path(), File::open("/dev/null").expect("open"));
+            if !waited {
+                // As it is once a keep was stopped.
+                let (path, file) = saving.coming().expect("a part");
+                saving.step = Some(Step::Sync(spawn_blocking(move || sync(&file, &path))));
+            }
+            saving.keep().await.expect_err("it can't be synced");
+            assert_eq!((saving.want(), saving.part()), (Want::Whole, None));
+            assert_eq!(folder.path().read_dir().expect("a folder").count(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_that_failed_as_no_one_waited_is_made_again() {
         let folder = tempfile::tempdir().expect("a folder");
-        std::fs::write(folder.path().join("a.part"), "1").expect("written");
-        let mut saving = coming(folder.path(), File::open("/dev/null").expect("open"));
-        saving.keep().await.expect_err("it can't be synced");
-        assert_eq!((saving.want(), saving.part()), (Want::Whole, None));
-        assert_eq!(folder.path().read_dir().expect("a folder").count(), 0);
+        let path = folder.path().join("a.part");
+        let mut saving = coming(folder.path(), File::create(path).expect("made"));
+        let failed = || spawn_blocking(|| Err(io::ErrorKind::StorageFull.into()));
+        saving.step = Some(Step::Write(failed()));
+        assert_eq!(saving.saved().await.expect("no error"), None);
+        assert!(matches!(saving.want(), Want::Rest { from: 1, .. }));
+        saving.step = Some(Step::Write(failed()));
+        saving.settle().await.expect_err("it is waited for");
     }
 
     #[tokio::test]
@@ -643,15 +683,24 @@ mod tests {
             let part = saving.part.as_mut().expect("a part");
             part.gaps.clone_from(&saved.gaps);
             let ended = saved.clone();
-            saving.ending = Some(spawn_blocking(move || Ok(ended)));
+            saving.step = Some(Step::End(spawn_blocking(move || Ok(ended))));
             let kept = saving.keep().await.expect("kept");
-            let again = Saving::from_bytes(&kept).await.expect("taken up");
-            for mut saving in [saving, again] {
-                assert_eq!(saving.part(), None);
-                assert!(matches!(saving.want(), Want::Rest { from: 1, .. }));
-                assert_eq!(saving.saved(), Some(saved.clone()));
-                assert_eq!(saving.want(), Want::Whole);
+            assert_eq!(saving.part(), None);
+            assert!(matches!(saving.want(), Want::Rest { from: 1, .. }));
+            assert_eq!(saving.saved().await.expect("saved"), Some(saved.clone()));
+            assert_eq!(saving.saved().await.expect("told"), None);
+            assert_eq!(saving.want(), Want::Whole);
+            // Only if it is there still, all of it.
+            for (now, there) in [(None, false), (Some(""), false), (Some("1"), true)] {
+                if let Some(now) = now {
+                    std::fs::write(&saved.path, now).expect("written");
+                }
+                let mut again = Saving::from_bytes(&kept).await.expect("taken up");
+                assert_eq!(again.part(), None);
+                let told = again.saved().await.expect("saved");
+                assert_eq!(told, there.then(|| saved.clone()));
             }
+            std::fs::remove_file(&saved.path).expect("deleted");
         }
         // To delete one that was saved deletes nothing.
         let mut saving = coming(folder.path(), file);

@@ -27,24 +27,19 @@ pub(crate) struct KeptPart {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum KeptAs {
-    /// Some of it has come. The file at the path ends with these bytes, or did until more came.
-    Coming { end: Vec<u8> },
+    /// Some of it has come.
+    Coming,
     /// All of it has come, and has its name.
     Saved { renamed: bool, changed: bool },
 }
 
 impl KeptPart {
-    /// How far the file has bytes that came, and not a gap.
+    /// How far the file has bytes that came, and not a gap. Two gaps have some between them.
     pub fn written(&self) -> u64 {
-        written(self.at, &self.gaps)
-    }
-}
-
-/// How far a file has bytes that came, if there are `at` of it with these gaps. Two gaps have some between them.
-pub(crate) fn written(at: u64, gaps: &[Gap]) -> u64 {
-    match gaps.last() {
-        Some(gap) if gap.at + gap.length == at => gap.at,
-        _ => at,
+        match self.gaps.last() {
+            Some(gap) if gap.at + gap.length == self.at => gap.at,
+            _ => self.at,
+        }
     }
 }
 
@@ -54,6 +49,7 @@ impl Kept {
         number(&mut to, VERSION);
         bytes(&mut to, &of_path(&self.folder));
         bytes(&mut to, self.name.as_bytes());
+        number(&mut to, u64::from(self.part.is_some()));
         let Some(part) = &self.part else {
             return to;
         };
@@ -65,15 +61,12 @@ impl Kept {
             number(&mut to, gap.at);
             number(&mut to, gap.length);
         }
-        match &part.is {
-            KeptAs::Coming { end } => {
-                number(&mut to, 0);
-                bytes(&mut to, end);
-            }
+        match part.is {
+            KeptAs::Coming => number(&mut to, 0),
             KeptAs::Saved { renamed, changed } => {
-                number(&mut to, 1);
-                number(&mut to, u64::from(*renamed));
-                number(&mut to, u64::from(*changed));
+                for flag in [true, renamed, changed] {
+                    number(&mut to, u64::from(flag));
+                }
             }
         }
         to
@@ -87,10 +80,10 @@ impl Kept {
         }
         let folder = to_path(from.bytes()?)?;
         let name = Name::new(from.bytes()?).ok()?;
-        let part = if from.0.is_empty() {
-            None
-        } else {
+        let part = if from.flag()? {
             Some(from.part()?)
+        } else {
+            None
         };
         from.0.is_empty().then_some(Self { folder, name, part })
     }
@@ -145,11 +138,7 @@ impl<'a> From<'a> {
                 changed: self.flag()?,
             }
         } else {
-            let end = self.bytes()?.to_vec();
-            if end.len() as u64 > written(at, &gaps) {
-                return None;
-            }
-            KeptAs::Coming { end }
+            KeptAs::Coming
         };
         Some(KeptPart {
             etag,
@@ -209,7 +198,7 @@ mod tests {
         };
         let parts = [
             None,
-            Some(part(KeptAs::Coming { end: vec![9; 60] })),
+            Some(part(KeptAs::Coming)),
             Some(part(KeptAs::Saved {
                 renamed: true,
                 changed: false,
@@ -234,10 +223,8 @@ mod tests {
             assert_eq!(Kept::from_bytes(&bytes), Some(kept.clone()));
             let more = [&bytes[..], &[0]].concat();
             assert_eq!(Kept::from_bytes(&more), None);
-            // Cut off where the part begins, it is as one of which nothing has come.
             for cut in 0..bytes.len() {
-                let cut = Kept::from_bytes(&bytes[..cut]);
-                assert!(cut.is_none_or(|cut| cut.part.is_none() && kept.part.is_some()));
+                assert_eq!(Kept::from_bytes(&bytes[..cut]), None);
             }
             let mut later = bytes;
             later[0] = 2;
@@ -259,11 +246,6 @@ mod tests {
         assert_eq!(with(&|part| part.gaps[1].at = 4), None);
         assert!(with(&|part| part.gaps[0].length = 60).is_some());
         assert_eq!(with(&|part| part.gaps[1].length = u64::MAX), None);
-        // An end that is longer than what it is the end of.
-        assert_eq!(
-            with(&|part| part.is = KeptAs::Coming { end: vec![9; 61] }),
-            None
-        );
     }
 
     #[test]
@@ -275,7 +257,14 @@ mod tests {
             (vec![gap(0, 50), gap(60, 40)], 60),
             (vec![gap(0, 100)], 0),
         ] {
-            assert_eq!(written(100, &gaps), end);
+            let part = KeptPart {
+                etag: Vec::new(),
+                at: 100,
+                gaps,
+                path: PathBuf::new(),
+                is: KeptAs::Coming,
+            };
+            assert_eq!(part.written(), end);
         }
     }
 }

@@ -44,7 +44,7 @@ async fn save<S: Session>(
 For a file that was listed, the address is the folder's joined with the entry's name, and the application makes the
 `Saving` from the folder on this computer and that name: `Saving::new("/home/ana/Downloads", entry.name.clone())`.
 
-- **Until all of it has come, the file is called `beach.jpg.part`,** or `beach (2).jpg.part` where that is taken.
+- **Until all of it has come, the file has a name such as `beach.jpg.5f0c3a9e71d2b846.part`,** which no other file gets.
   `Saving::part` says where it is. Once all of it is on the disk, it gets its name. It has the time that the giver says
   it was last changed.
 - **Nothing in the folder is written over.** Where something is called `beach.jpg` already, the new file is `beach
@@ -92,7 +92,9 @@ async fn go_on<S: Session>(
   file with a new `Saving`.
 - **If this computer's disk didn't keep what was written,** as the system says at the end, the library deletes it, and the
   `Saving` starts over.
-- **What came stays on the disk** as `beach.jpg.part` when a `Saving` is dropped, and a new one doesn't take it up.
+- **If all of it had come as the application stopped it,** the file gets its name all the same. `Saving::saved` says where
+  it is, once, without asking the giver, and so does the next `save`.
+- **What came stays on the disk** in the `.part` file when a `Saving` is dropped, and a new one doesn't take it up.
   `discard` deletes it.
 
 ## Go on after the application has restarted
@@ -101,58 +103,92 @@ async fn go_on<S: Session>(
 they are stored, and how often. Here that is each minute, and as the person closes it:
 
 ```rust
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
 use contracts_behaviors::Session;
-use portal_files::{Address, Description, NotSaved, Saved, Saving, Taker};
+use portal_files::{Address, Description, NotGot, NotSaved, Saved, Saving, Taker, Want};
+use tokio::sync::watch;
 
 async fn save_and_keep<S: Session>(
     taker: &Taker<S>,
     offer: &Description,
     address: &Address,
     saving: &mut Saving,
-    store: &Path,
-    closing: &mut tokio::sync::watch::Receiver<bool>,
+    stored: &Path,
+    closing: &mut watch::Receiver<bool>,
 ) -> Result<Option<Saved>, NotSaved> {
     loop {
-        let getting = taker.get(offer, address, saving.want(), 1 << 40).await;
-        let getting = getting.map_err(NotSaved::NotGot)?;
+        // It can have been saved as it was stopped.
+        if let Some(saved) = saving.saved().await? {
+            fs::remove_file(stored)?;
+            return Ok(Some(saved));
+        }
+        let save = async {
+            let mut getting = taker.get(offer, address, saving.want(), 1 << 40).await;
+            if matches!(getting, Err(NotGot::Changed)) {
+                getting = taker.get(offer, address, Want::Whole, 1 << 40).await;
+            }
+            saving.save(getting.map_err(NotSaved::NotGot)?, |_| {}).await
+        };
         let closes = tokio::select! {
-            saved = saving.save(getting, |_| {}) => {
+            saved = save => {
                 let saved = saved?;
-                let _ = std::fs::remove_file(store);
+                // It isn't there if this took less than a minute.
+                let _ = fs::remove_file(stored);
                 return Ok(Some(saved));
             }
             () = tokio::time::sleep(Duration::from_secs(60)) => false,
             _ = closing.wait_for(|closing| *closing) => true,
         };
-        std::fs::write(store, saving.keep().await?)?;
+        store(stored, &saving.keep().await?)?;
         if closes {
             return Ok(None);
         }
     }
 }
 
-/// Takes it up when the application has started again, if there is one.
-async fn stored(store: &Path) -> std::io::Result<Saving> {
-    Saving::from_bytes(&std::fs::read(store)?).await
+/// Stores `bytes` in place of what is stored, which stays whole until they are on the disk.
+fn store(at: &Path, bytes: &[u8]) -> io::Result<()> {
+    let new = at.with_extension("new");
+    let mut file = File::create(&new)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(new, at)
+}
+
+/// What to go on with when the application has started again.
+async fn take_up(stored: &Path) -> io::Result<Saving> {
+    Saving::from_bytes(&fs::read(stored)?).await
 }
 ```
 
 - **A `Saving` can't be kept while it saves,** so the application stops it, as above, and asks for the rest.
-- **It goes on from where it was kept.** What came after that is got again, so an application that is killed loses at
-  most what came since. The library has the disk keep what came before it gives the bytes, so that a power cut doesn't
-  lose it.
-- **If `beach.jpg.part` is there no more, or doesn't end as it did,** the `Saving` starts over: `want` asks for the whole
-  file, and `part` is none. What is there now is left alone.
-- **If the file had its name already as it was kept,** `save` says where it is, once it is given the rest, which is
-  nothing.
-- **Once the file is saved, or isn't wanted, the application deletes the bytes.** Taken up after that, they get the file
-  a second time.
-- **They are for the same computer,** and name the file and its folder. They don't say which offer or address it comes
-  from, so the application stores that with them. Bytes that `keep` didn't give, or that another version of the library
-  gave and this one can't read, are an error of the kind `InvalidData`.
+- **It goes on from where it was kept.** What came after that is got again. The library has the disk keep what came before
+  it gives the bytes, so that a power cut doesn't lose it.
+- **If `keep` fails because the disk didn't keep it,** the library deletes what had come, and the `Saving` starts over.
+- **Before the application deletes the bytes of a file that isn't wanted any more,** it calls `discard`, which deletes the
+  `.part` file.
+- **An application that is killed after the file was saved, and before it deleted the bytes,** gets it a second time, as
+  `beach (2).jpg`.
+- **The bytes are for the same computer,** and name the file and its folder. They don't say which offer or address it comes
+  from, so the application stores that with them.
+
+What `from_bytes` finds:
+
+- **The `.part` file is gone, or shorter than it was:** the `Saving` starts over. `part` is none, and `want` asks for the
+  whole file. A disk that isn't plugged in can look like that too, so an application that finds `part` to be none can ask
+  the person before it goes on.
+- **The file had its name as it was kept:** `saved` says where it is, if it is there still. If it isn't, the `Saving`
+  starts over.
+- **Another `Saving` has the `.part` file,** as when the application was started twice: that is an error, of the kind
+  `WouldBlock`. Some file systems, such as some network disks, can't tell.
+- **The bytes are not from `keep`, or are cut, or are from a version of the library that this one can't read:** that is an
+  error of the kind `InvalidData`. The application makes a new `Saving`.
+- **The system can't open the `.part` file,** as when the person may not write to it: that is its own error, and the bytes
+  stay good for another try.
 
 ## Without saving it
 
