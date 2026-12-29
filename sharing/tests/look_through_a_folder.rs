@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use contracts_behaviors::testing::{sides_as, within};
+use contracts_behaviors::testing::{idle, sides_as, within};
 use contracts_portal::memory::Memory;
 use portal_files::{Address, Description, Entry, Folder, Name, NotListed, Taker, What};
 use sharing::guest::Guest;
@@ -98,7 +98,7 @@ async fn a_person_looks_through_a_folder_and_the_ones_in_it() {
         (at(&["gone"]), NotListed::Absent),
         (at(&["2024", "gone"]), NotListed::Absent),
         (at(&["beach.jpg"]), NotListed::NotAFolder),
-        (at(&["beach.jpg", "x"]), NotListed::NotAFolder),
+        (at(&["beach.jpg", "x"]), NotListed::Absent),
     ] {
         assert_eq!(list(&guest.taker, &photos, &address).await, Err(why));
     }
@@ -274,6 +274,93 @@ async fn a_folder_changed_for_a_link_as_it_is_asked_for_gives_nothing_from_outsi
         listed > 0 && not > 0 && changes > 100,
         "{listed} listed, {not} not, {changes} changes"
     );
+}
+
+/// A folder with more in it than is read ahead, half listed.
+async fn half_listed(
+    guest: &Guest<Memory>,
+    offer: &Description,
+    folder: &Path,
+    address: &Address,
+) -> portal_files::Listing<Memory> {
+    for n in 0..2000 {
+        fs::write(folder.join(format!("mine-{n}")), b"").expect("written");
+    }
+    let listing = within(guest.taker.list(offer, address)).await;
+    let mut listing = listing.expect("asked");
+    let first = within(listing.next()).await.expect("listed");
+    assert!(first.is_some());
+    idle().await;
+    listing
+}
+
+/// How many more entries come, none of which is a secret, and how it ends.
+async fn rest(listing: &mut portal_files::Listing<Memory>) -> (usize, Result<(), NotListed>) {
+    let mut came = 0;
+    loop {
+        match within(listing.next()).await {
+            Ok(Some(entry)) => {
+                let name = entry.name.to_string();
+                assert!(name.starts_with("mine-"), "{name}");
+                came += 1;
+            }
+            Ok(None) => return (came, Ok(())),
+            Err(why) => return (came, Err(why)),
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_folder_that_is_moved_out_as_it_is_listed_is_listed_no_further() {
+    let disk = tempfile::tempdir().expect("a folder");
+    let (root, outside) = (disk.path().join("shared"), disk.path().join("private"));
+    fs::create_dir_all(root.join("in")).expect("made");
+    let (owner, guest) = session().await;
+    let offer = shared(&owner, &guest, &root).await;
+    let mut listing = half_listed(&guest, &offer, &root.join("in"), &at(&["in"])).await;
+    fs::rename(root.join("in"), &outside).expect("moved");
+    for n in 0..2000 {
+        fs::write(outside.join(format!("secret-{n}")), b"").expect("written");
+    }
+    let (came, ended) = rest(&mut listing).await;
+    assert_eq!(ended, Err(NotListed::Absent));
+    assert!(came < 500, "{came} came");
+
+    // Another folder is at its address now, and isn't taken for it.
+    fs::rename(&outside, disk.path().join("other")).expect("moved");
+    fs::create_dir(root.join("in")).expect("made");
+    let mut listing = half_listed(&guest, &offer, &root.join("in"), &at(&["in"])).await;
+    fs::rename(root.join("in"), &outside).expect("moved");
+    fs::create_dir(root.join("in")).expect("made");
+    assert_eq!(rest(&mut listing).await.1, Err(NotListed::Absent));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_offered_folder_that_was_deleted_is_absent_and_not_empty() {
+    let disk = tempfile::tempdir().expect("a folder");
+    let root = disk.path().join("shared");
+    fs::create_dir(&root).expect("made");
+    let (owner, guest) = session().await;
+    let offer = shared(&owner, &guest, &root).await;
+    let empty = list(&guest.taker, &offer, &at(&[])).await;
+    assert_eq!(empty, Ok(BTreeMap::new()));
+    fs::remove_dir(&root).expect("removed");
+    let gone = list(&guest.taker, &offer, &at(&[])).await;
+    assert_eq!(gone, Err(NotListed::Absent));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_that_goes_as_its_folder_is_listed_is_left_out() {
+    let disk = tempfile::tempdir().expect("a folder");
+    let (owner, guest) = session().await;
+    let offer = shared(&owner, &guest, disk.path()).await;
+    let mut listing = half_listed(&guest, &offer, disk.path(), &at(&[])).await;
+    for n in (0..2000).step_by(2) {
+        fs::remove_file(disk.path().join(format!("mine-{n}"))).expect("removed");
+    }
+    let (came, ended) = rest(&mut listing).await;
+    assert_eq!(ended, Ok(()));
+    assert!((800..1500).contains(&came), "{came} came");
 }
 
 #[test]

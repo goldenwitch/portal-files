@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! An application that shares folders between an owner's computer and a guest's, as small as one can be. The
-//! walkthroughs in `docs` are written on it, and tested here.
+//! The two sides of an application that shares folders between an owner's computer and a guest's, as small as
+//! they can be. What `docs` says is tested on them.
 
 contracts_behaviors::include_contract!(sharing);
 

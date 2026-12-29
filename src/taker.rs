@@ -65,6 +65,7 @@ impl<S: Session> Taker<S> {
             kinds: self.0.clone(),
             id: entries.id(),
             entries,
+            ended: None,
         })
     }
 }
@@ -74,20 +75,37 @@ pub struct Listing<S: Session> {
     kinds: TakerKinds<S>,
     id: ConversationId,
     entries: Awaited<list::Received>,
+    /// How it ended, once it has.
+    ended: Option<Result<(), NotListed>>,
 }
 
 impl<S: Session> Listing<S> {
-    /// The next entry, in the order that the giver's system has them; none once the whole folder is listed.
+    /// The next entry, in the order that the giver's system has them; none once the whole folder is listed. Asked again
+    /// after the end, it says the same.
     ///
     /// # Errors
     ///
     /// Why there are no more, though the folder isn't listed whole.
     pub async fn next(&mut self) -> Result<Option<Entry>, NotListed> {
+        if let Some(ended) = &self.ended {
+            return ended.clone().map(|()| None);
+        }
+        let next = self.take().await;
+        match &next {
+            Ok(Some(_)) => {}
+            Ok(None) => self.ended = Some(Ok(())),
+            Err(why) => {
+                self.ended = Some(Err(why.clone()));
+                self.stop();
+            }
+        }
+        next
+    }
+
+    async fn take(&mut self) -> Result<Option<Entry>, NotListed> {
         use list::Received as Said;
         let said = match self.entries.next().await {
             Next::Received(said) => said,
-            // It is asked again after the last entry.
-            Next::End(End::Finished) => return Ok(None),
             Next::End(End::Lost) => return Err(NotListed::Lost),
             Next::End(_) => return Err(NotListed::Fault),
         };
@@ -103,17 +121,14 @@ impl<S: Session> Listing<S> {
             }
             Said::Other(it) => (it.name, it.link, What::Other),
             Said::Astray(it) => (it.name, true, What::Astray),
-            Said::Unread(it) => (it.name, false, What::Unreadable(shown(&it.reason))),
+            Said::Unread(it) => (it.name, it.link, What::Unreadable(shown(&it.reason))),
             Said::Listed => return Ok(None),
             Said::Unoffered => return Err(NotListed::Unoffered),
             Said::Absent => return Err(NotListed::Absent),
             Said::NotFolder => return Err(NotListed::NotAFolder),
             Said::Unreadable(it) => return Err(NotListed::Unreadable(shown(&it.reason))),
         };
-        let name = Name::new(name).map_err(|_| {
-            self.stop();
-            NotListed::Fault
-        })?;
+        let name = Name::new(name).map_err(|_| NotListed::Fault)?;
         Ok(Some(Entry { name, link, what }))
     }
 
@@ -177,7 +192,8 @@ pub struct Etag(Vec<u8>);
 pub enum NotListed {
     /// The other computer doesn't offer it, or no longer does.
     Unoffered,
-    /// Nothing is at the address, or only a link that leads outside the offer.
+    /// Nothing is at the address, or only a link that leads outside the offer; or the folder went from there as it was
+    /// listed.
     Absent,
     /// What is at the address is not a folder.
     NotAFolder,

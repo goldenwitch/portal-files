@@ -58,7 +58,7 @@ impl fmt::Display for Name {
 pub(crate) fn shown(text: &str) -> String {
     let changes = |c: char| {
         c.is_control()
-            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(c, '\u{61c}' | '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     };
     let keep = |c| if changes(c) { '\u{fffd}' } else { c };
     text.chars().map(keep).collect()
@@ -138,6 +138,7 @@ mod tests {
             (b"\xff.txt", "\u{fffd}.txt"),
             (b"a\x1b[2Jb\n", "a\u{fffd}[2Jb\u{fffd}"),
             ("gpj\u{202e}.exe".as_bytes(), "gpj\u{fffd}.exe"),
+            ("a\u{61c}b\u{2028}c".as_bytes(), "a\u{fffd}b\u{fffd}c"),
         ] {
             assert_eq!(Name::new(name).expect("a name").to_string(), as_shown);
         }

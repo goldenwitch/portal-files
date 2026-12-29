@@ -56,7 +56,11 @@ impl Tree for Root {
         let not = |error| match error {
             // A link to itself, or through the system's own, leads to nothing.
             Errno::NOENT | Errno::LOOP => NotOpened::Absent,
-            Errno::NOTDIR => NotOpened::NotFolder,
+            // Either what is there is no folder, or something on the way isn't, and then nothing is there.
+            Errno::NOTDIR => match open_in(&self.0, address.as_bytes(), OFlags::PATH) {
+                Ok(_) => NotOpened::NotFolder,
+                Err(_) => NotOpened::Absent,
+            },
             error => NotOpened::Unreadable(why(error)),
         };
         let folder = open_in(&self.0, address.as_bytes(), flags).map_err(not)?;
@@ -78,6 +82,10 @@ struct Listed {
 }
 
 impl Entries for Listed {
+    fn still_there(&self) -> bool {
+        self.is_there().unwrap_or(false)
+    }
+
     fn next(&mut self) -> Option<Result<Found, String>> {
         loop {
             let entry = match self.entries.next()? {
@@ -109,6 +117,14 @@ impl Entries for Listed {
 }
 
 impl Listed {
+    fn is_there(&self) -> Result<bool, Errno> {
+        let mine = rustix::fs::fstat(&self.folder)?;
+        let there = open_in(&self.root, &self.address, OFlags::PATH)?;
+        let there = rustix::fs::fstat(there)?;
+        // The offered folder itself is held open, so it is at its address though it was deleted.
+        Ok(mine.st_nlink > 0 && (mine.st_dev, mine.st_ino) == (there.st_dev, there.st_ino))
+    }
+
     /// What the link `name` in this folder leads to.
     fn follow(&self, name: &[u8]) -> Is {
         let mut address = self.address.clone();

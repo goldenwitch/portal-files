@@ -2,8 +2,26 @@
 # Look through a folder
 
 A person sees what is in a folder on another computer, and in the folders in it. This says how an application gives them
-that, and what the library does on each computer. [The vocabulary](../design/vocabulary.md) defines the words, and
-[`sharing`](../sharing) is an application that does it.
+that, and what the library does on each computer. [The vocabulary](../design/vocabulary.md) defines the words.
+
+Only a computer with Linux 5.6 or later can offer a folder. The taker can run Windows or Linux.
+
+## Set up
+
+The two applications talk in a [Portal
+Contracts](https://github.com/goldenwitch/portal-contracts/blob/main/docs/quick-start.md) contract of their own, and
+Portal Files' conversations are part of it. [`sharing`](../sharing) has both sides of a small application, to copy from:
+
+1. The application depends on `portal-files`, and on `contracts-behaviors` from the same source as `portal-files` does
+   ([`Cargo.toml`](../sharing/Cargo.toml)).
+2. Its contract includes Portal Files' twice, once for the offers of each computer, and has a message to carry a
+   description, of `Description::LONGEST` bytes ([`sharing.contract`](../sharing/sharing.contract)). Its build says
+   where the included contract comes from ([`build.rs`](../sharing/build.rs)).
+3. As it starts its side of a session, each application makes a `Giver` for its own offers, and passes
+   `giver.bindings()` and `Taker::bindings()` with its own bindings. What running them returns has a field to make the
+   `Taker` from ([`owner.rs`](../sharing/src/owner.rs), [`guest.rs`](../sharing/src/guest.rs)).
+
+[The tests](../sharing/tests/look_through_a_folder.rs) run both sides in one program, over a session in memory.
 
 ## On the giver's computer
 
@@ -20,10 +38,9 @@ fn share(giver: &Giver) -> std::io::Result<(Offer, Vec<u8>)> {
 }
 ```
 
-- There is one `Giver` for each session. Its bindings go with the application's own as it starts its side.
-- The folder is offered until the `Offer` is dropped. That ends what the taker is doing in it, too.
+- The folder is offered until the `Offer` is dropped. A listing that is under way then ends, after the entries that were
+  already sent.
 - One `Folder` can be offered in several sessions, by the `Giver` of each.
-- A folder can be offered from Linux 5.6 or later.
 
 ## On the taker's computer
 
@@ -61,13 +78,18 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
 }
 ```
 
-- **Entries come one at a time,** in the order that the giver's system has them, which is no useful one to a person. The
-  application sorts them.
+- **Entries come one at a time,** in the order that the giver's system has them. The application sorts them as the
+  person wants.
 - **The giver reads no more than a few hundred entries ahead** of what the application has taken. Dropping the `Listing`
   stops it.
-- **A listing is of one moment.** It isn't kept up to date, so the application lists the folder again to see what has
-  changed.
-- **Eight folders can be listed at once** in one session. The next waits until one of those is done with.
+- **A folder can have more entries than the application has room for,** or a giver can go on sending them. An
+  application that keeps them all stops at some number.
+- **A listing isn't kept up to date.** The application lists the folder again to see what has changed.
+- **Eight folders can be listed at once** in one session. The next waits until one of those has ended or is dropped. So
+  an application that goes through all the folders in a folder finishes one `Listing` before it lists the folders that
+  were in it: if it holds eight open and waits for a ninth, it waits for good.
+- **A link can lead back to a folder that it is in.** An application that goes through all the folders passes over
+  entries with `link` set.
 
 ## What an entry says
 
@@ -82,10 +104,10 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
 - **A link is listed as what it leads to,** with `link` set, and can be opened as that. It is followed as if the offered
   folder were the root of the disk: with `/srv/photos` offered, a link to `/2024` leads to `/srv/photos/2024`.
 - **A name is bytes,** which on Linux need not be text. The application compares and joins names as they are. As it
-  shows one, the library puts `�` for what isn't text, and for what would move a terminal's cursor or turn the text
-  around it, so two names can look alike.
-- **An etag** changes when the file's length or its time does, or when another file takes its place. Renaming the file
-  keeps it.
+  shows one, the library puts `�` for what isn't text and for what would move a terminal's cursor or turn the text
+  around it. So two names can look alike.
+- **An etag** is made from the file's number on its disk, its length and its time. Renaming the file keeps it, and [how
+  it works](../design/how-it-works.md#files-and-their-addresses) says what it can miss.
 
 ## When there is no list
 
@@ -94,9 +116,9 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
 | | |
 | --- | --- |
 | `Unoffered` | The giver doesn't offer it any more, or never did in this session. |
-| `Absent` | Nothing is there now, or only a link that can't be followed. |
+| `Absent` | Nothing is there now, or only a link that can't be followed. Or the folder was there, and was moved or deleted as it was listed: the entries before that are good. |
 | `NotAFolder` | It is something else now, such as a file. |
-| `Unreadable` | The giver can't read it, or the rest of it, and says why. The entries before that are good. |
+| `Unreadable` | The giver can't read it, or the rest of it, and says why. The entries before that are good. Linux gives this for an address of more than 4,096 bytes. |
 | `Lost` | The session ended. The application needs a new session, and a new description. |
 | `Fault` | The giver's library sent something that this one doesn't take, such as a name with a slash in it. |
 

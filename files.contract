@@ -11,14 +11,14 @@
 #
 # Other is what is neither a folder nor a file, such as a device. Astray is a link that leads to nothing in the offer, and
 # Unread an entry that couldn't be looked at. Listed says that this is all. Unoffered says that there is no such offer now,
-# Absent that nothing is at the address, NotFolder that what is there is no folder, and Unreadable that it, or the rest of it,
+# Absent that nothing is at the address or that the folder has gone from there, NotFolder that what is there is no folder, and Unreadable that it, or the rest of it,
 # can't be read.
 kind list = taker:List(offer exact 16, address bytes 32768) listing
 listing = giver:Folder(name bytes 1024, link bool) listing
         / giver:File(name bytes 1024, link bool, length u64, changed u64, etag bytes 64) listing
         / giver:Other(name bytes 1024, link bool) listing
         / giver:Astray(name bytes 1024) listing
-        / giver:Unread(name bytes 1024, reason text 1024) listing
+        / giver:Unread(name bytes 1024, link bool, reason text 1024) listing
         / giver:Listed / giver:Unoffered / giver:Absent / giver:NotFolder / giver:Unreadable(reason text 1024)
 limit list 8
 pace list giver 64

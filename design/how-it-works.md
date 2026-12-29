@@ -20,7 +20,7 @@ computer that made it is the **giver**, and the one that uses it is the **taker*
 - In one session, either computer can make offers, and can be the giver of some and the taker of others.
 - A session joins two computers. An application with sessions to several can offer the same folder in each. Each of
   those is an offer of its own, with its own permissions.
-- The giver's application gives each offer the name of the person who will use it.
+- The giver's application tells the library who will use each offer.
 - An offer says which of these its taker may do: get, put, delete, undo and forget. Replacing a file, and moving one,
   need both put and delete.
 - The giver's application tells the taker's application of an offer, by a message of its own. The giver's library gives
@@ -43,7 +43,8 @@ computer that made it is the **giver**, and the one that uses it is the **taker*
 - With each file that it gives, the giver sends an **etag**. The taker sends that back to say which contents it means:
   to replace or delete the file only if it still has those, to get the rest of it, or to get it only if it has others.
   The giver makes the etag without reading the whole file, so it can miss a change that leaves the length and the time
-  as they were. Moving a file doesn't change its etag.
+  as they were, and a file that was deleted and replaced by one of the same length and time. Moving a file doesn't
+  change its etag.
 
 ## Requests
 
@@ -67,8 +68,9 @@ computer that made it is the **giver**, and the one that uses it is the **taker*
 - The giver can get the files for several lists at once. It does the operations of one list at a time in each journal.
   When it moves or deletes a folder, it first ends each other list that is getting a file for that folder, and that list
   is not done.
-- The taker's application can stop a request. If the giver hasn't begun the operations, the list is not done. If it has, the
-  application says whether the giver finishes the list or reverses it. Once the list is recorded as done, it can be undone.
+- The taker's application can stop a request. If the giver hasn't begun the operations, the list is not done. If it has,
+  the application says whether the giver finishes the list or reverses it. Once the list is recorded as done, it can be
+  undone.
 - The giver's application can ask for changes in the folder in the same way, in the name of a person at that computer.
 
 ## Outcomes
@@ -128,8 +130,8 @@ last is for the giver's alone.
 ## Rules
 
 - A giver MUST NOT give, change or delete anything outside an offered folder, whatever links are in it, and also when
-  another program changes those meanwhile. A file that has another name elsewhere, and what is mounted in the folder,
-  are inside it.
+  another program changes those, or moves a folder out, meanwhile. A file that has another name elsewhere, and what is
+  mounted in the folder, are inside it.
 - A get MUST NOT write to what it reads.
 - A giver MUST NOT erase what it took from its place until that is forgotten or a keeper has it. Before it erases the
   one on its own disk because the keeper has it, it MUST check that the one on the disk hasn't changed since it gave it

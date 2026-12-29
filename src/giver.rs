@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use contracts_behaviors::typed::{Answer, Source};
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
 use crate::address::Address;
 use crate::description::{Description, Id};
@@ -18,8 +18,13 @@ pub type GiverBindings = files::giver::Bindings<()>;
 /// How many entries are read at a time.
 const AT_ONCE: usize = 64;
 
-/// The most bytes of a reason: `files.contract`'s size for one.
+/// How many reads of the disk go on at once in one session. A read that was started goes on though no one waits for it,
+/// so a disk that doesn't answer would otherwise take up the application's threads.
+const READS: usize = 8;
+
+/// The most bytes of a reason, and of a name: `files.contract`'s sizes for them.
 const REASON: usize = 1024;
+const NAME: usize = 1024;
 
 /// A folder on this computer, to offer. The same one can be offered in several sessions.
 #[derive(Clone)]
@@ -50,8 +55,20 @@ fn locked(offers: &Offers) -> MutexGuard<'_, HashMap<Id, Arc<Offered>>> {
 }
 
 /// Offers this computer's files, in one session.
-#[derive(Clone, Default)]
-pub struct Giver(Offers);
+#[derive(Clone)]
+pub struct Giver {
+    offers: Offers,
+    reads: Arc<Semaphore>,
+}
+
+impl Default for Giver {
+    fn default() -> Self {
+        Self {
+            offers: Offers::default(),
+            reads: Arc::new(Semaphore::new(READS)),
+        }
+    }
+}
 
 impl Giver {
     /// One with no offers yet.
@@ -63,11 +80,11 @@ impl Giver {
     /// Its bindings, which the application passes with its own as it starts its side.
     #[must_use]
     pub fn bindings(&self) -> GiverBindings {
-        let offers = self.0.clone();
+        let giver = self.clone();
         files::giver::Bindings {
             list: list::Giver::new(list::GiverSources {
                 context: |_| (),
-                listing: move |_, asked: List| Lister::new(&offers, asked),
+                listing: move |_, asked: List| Lister::new(&giver, asked),
             }),
         }
     }
@@ -86,10 +103,10 @@ impl Giver {
             folder: folder.clone(),
             withdrawn: watch::Sender::new(false),
         };
-        locked(&self.0).insert(id, Arc::new(offered));
+        locked(&self.offers).insert(id, Arc::new(offered));
         Offer {
             description: Description::new(id, name),
-            offers: self.0.clone(),
+            offers: self.offers.clone(),
         }
     }
 }
@@ -123,22 +140,29 @@ struct Lister {
     address: Option<Address>,
     entries: Option<Box<dyn Entries>>,
     queued: VecDeque<list::Listing>,
+    reads: Arc<Semaphore>,
 }
 
 impl Lister {
-    fn new(offers: &Offers, asked: List) -> Self {
+    fn new(giver: &Giver, asked: List) -> Self {
         Self {
-            offered: locked(offers).get(&asked.offer).cloned(),
+            offered: locked(&giver.offers).get(&asked.offer).cloned(),
             address: Address::read(asked.address),
             entries: None,
             queued: VecDeque::new(),
+            reads: giver.reads.clone(),
         }
     }
 
     /// Reads the next entries where that holds nothing else up.
     async fn read(&mut self, folder: Folder) {
+        let Ok(turn) = self.reads.clone().acquire_owned().await else {
+            return;
+        };
         let (opened, address) = (self.entries.take(), self.address.take());
         let read = tokio::task::spawn_blocking(move || {
+            // Until the read is over, whether or not anyone still waits for it.
+            let _turn = turn;
             let mut queued = VecDeque::new();
             let mut entries = match (opened, address) {
                 (Some(entries), _) => entries,
@@ -160,6 +184,9 @@ impl Lister {
                         break;
                     }
                 }
+            }
+            if !entries.still_there() {
+                return (None, [list::Listing::Absent].into());
             }
             (Some(entries), queued)
         });
@@ -186,7 +213,15 @@ fn not_opened(not: NotOpened) -> list::Listing {
 }
 
 fn message(found: Found) -> list::Listing {
-    let Found { name, link, is } = found;
+    let Found {
+        mut name,
+        link,
+        mut is,
+    } = found;
+    if name.len() > NAME {
+        name.truncate(NAME);
+        is = Is::Unread("its name is too long".to_owned());
+    }
     match is {
         Is::Folder => files::Folder { name, link }.into(),
         Is::File {
@@ -205,6 +240,7 @@ fn message(found: Found) -> list::Listing {
         Is::Astray => Astray { name }.into(),
         Is::Unread(why) => Unread {
             name,
+            link,
             reason: cut(&why),
         }
         .into(),

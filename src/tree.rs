@@ -14,6 +14,10 @@ pub(crate) trait Tree: Send + Sync + 'static {
 pub(crate) trait Entries: Send {
     /// The next, or why the rest can't be read; none at the end.
     fn next(&mut self) -> Option<Result<Found, String>>;
+
+    /// Whether the folder is still at the address that it was opened by. One that another program has moved may be
+    /// outside the offer now, so what was read of it since this last held is given to no one.
+    fn still_there(&self) -> bool;
 }
 
 /// Why a folder could not be opened.

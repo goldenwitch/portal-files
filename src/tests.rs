@@ -2,7 +2,7 @@
 //! What a real folder can't be made to do, and what a giver that isn't this library's can: over a session in memory.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use contracts_behaviors::testing::{idle, lose, sides_as, within};
 use contracts_behaviors::typed::stock;
@@ -44,6 +44,10 @@ struct Failed {
 }
 
 impl Entries for Failed {
+    fn still_there(&self) -> bool {
+        true
+    }
+
     fn next(&mut self) -> Option<Result<Found, String>> {
         if self.at == self.length {
             return None;
@@ -59,7 +63,7 @@ impl Entries for Failed {
             Is::Folder
         };
         let name = self.at.to_string().into_bytes();
-        let link = false;
+        let link = self.at == 3;
         Some(Ok(Found { name, link, is }))
     }
 }
@@ -124,12 +128,111 @@ async fn an_entry_that_cant_be_read_is_passed_over_and_a_folder_that_cant_ends_t
     let mut unread = Vec::new();
     while let Some(entry) = within(listing.next()).await.expect("listed") {
         if entry.what != What::Folder {
-            unread.push((entry.name.to_string(), entry.what));
+            unread.push((entry.name.to_string(), entry.link, entry.what));
         }
     }
     let why = What::Unreadable("a bad\u{fffd}sector".to_owned());
-    assert_eq!(unread, [("3".to_owned(), why)]);
+    assert_eq!(unread, [("3".to_owned(), true, why)]);
     assert_eq!(within(listing.next()).await, Ok(None), "it stays listed");
+    let cut = giver.offer(&failing(4, 2).0, "disk");
+    let listing = taker.list(cut.description(), &Address::offer()).await;
+    let mut listing = listing.expect("asked");
+    while within(listing.next())
+        .await
+        .is_ok_and(|entry| entry.is_some())
+    {}
+    let again = within(listing.next()).await;
+    assert!(matches!(again, Err(NotListed::Unreadable(_))), "{again:?}");
+}
+
+/// A folder that answers no request, as on a disk that has stopped, and counts those that wait.
+struct Stuck(Arc<AtomicUsize>, Arc<AtomicBool>);
+
+impl Tree for Stuck {
+    fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        while !self.1.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        Err(NotOpened::Absent)
+    }
+}
+
+#[tokio::test]
+async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_asked() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    let waiting = Arc::new(AtomicUsize::new(0));
+    let let_go = Arc::new(AtomicBool::new(false));
+    let folder = Folder(Arc::new(Stuck(waiting.clone(), let_go.clone())));
+    let offer = giver.offer(&folder, "disk");
+    let root = Address::offer();
+    let while_a_little = || tokio::time::sleep(std::time::Duration::from_millis(5));
+    for _ in 0..40 {
+        let listing = taker.list(offer.description(), &root);
+        let listing = listing.await.expect("asked");
+        while_a_little().await;
+        drop(listing);
+    }
+    while_a_little().await;
+    let stuck = waiting.load(Ordering::SeqCst);
+    // One that waits for its turn ends with its offer.
+    let listing = taker.list(offer.description(), &root);
+    let mut listing = listing.await.expect("asked");
+    while_a_little().await;
+    drop(offer);
+    let ended = listing.next().await;
+    let_go.store(true, Ordering::SeqCst);
+    assert_eq!((stuck, ended), (8, Err(NotListed::Unoffered)));
+}
+
+/// A folder with one entry in it.
+struct One(fn() -> Found);
+
+impl Tree for One {
+    fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
+        Ok(Box::new(Once(Some((self.0)()))))
+    }
+}
+
+struct Once(Option<Found>);
+
+impl Entries for Once {
+    fn next(&mut self) -> Option<Result<Found, String>> {
+        self.0.take().map(Ok)
+    }
+
+    fn still_there(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_too_long_to_send_is_cut() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    let reason = || Found {
+        name: b"a".to_vec(),
+        link: false,
+        is: Is::Unread("é".repeat(1000)),
+    };
+    let name = || Found {
+        name: vec![b'a'; 2000],
+        link: false,
+        is: Is::Folder,
+    };
+    let too_long = "its name is too long".to_owned();
+    for (one, length, why) in [
+        (One(reason), 1, "é".repeat(512)),
+        (One(name), 1024, too_long),
+    ] {
+        let offer = giver.offer(&Folder(Arc::new(one)), "");
+        let listing = taker.list(offer.description(), &Address::offer()).await;
+        let entry = within(listing.expect("asked").next()).await;
+        let entry = entry.expect("listed").expect("an entry");
+        assert_eq!(entry.name.as_bytes().len(), length);
+        assert_eq!(entry.what, What::Unreadable(why));
+    }
 }
 
 #[tokio::test(start_paused = true)]
