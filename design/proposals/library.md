@@ -27,9 +27,12 @@ vocabulary](../vocabulary.md).
   file, and can make a folder. A move gives a file or a folder another name, another folder, or both. It can go from one
   of a giver's offers to another, where both have the same journal.
 - **An offer allows each of getting, putting, deleting, undoing and forgetting, or doesn't.** To replace or to move
-  needs both putting and deleting. Undoing lets the taker see the changes in the offer and undo any of them. Without it,
-  the taker can still ask what came of its own requests, each of which it gives a name. The giver's own application can
-  do all of it.
+  needs both putting and deleting.
+- **A person undoes their own changes.** The journal says who made each change, as the giver's application names them. A
+  taker sees, undoes and forgets its own, where the offer allows that, and not another's. Without that, it can still ask
+  what came of its own requests, each of which it gives a name.
+- **The giver's application can undo and forget anyone's,** since the folder is its own. It is told whose each is, so
+  that it can keep *undo* for the person's own changes, and show reversing someone else's as something else.
 - **An address is an offer and the names below it,** the same whatever system either computer runs. The library has its
   own model of files, and turns it into a system's form only where a file is read or written.
 - **An offered folder is the root** for every address and link in it.
@@ -104,7 +107,8 @@ its own:
   application is told of each gap.
 - A list MUST come to be done or not done, whatever stops it, where the journal outlasts what stopped it. Whatever it
   couldn't put back MUST be in the remainder.
-- A taker MUST NOT be able to forget a change unless the offer allows it, by any means.
+- A taker MUST NOT be able to forget a change unless the offer allows it, or to see, undo or forget another's, by any
+  means.
 - A journal or a keeper that fails, or never answers, MUST NOT lose a file, or keep the taker or a restart waiting
   without end.
 

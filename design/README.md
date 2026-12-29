@@ -50,7 +50,8 @@ and not see it until later.
 - Before anything was replaced or deleted, I could see what would go, and whether I could undo it. If a file that I
   chose had changed after I looked, it was left as it was, and I was told.
 - Renaming something, or moving it on the same disk, was as quick for a large folder as for a small file.
-- I could see what I had changed. I could undo all of it that I had been told I could, and do it again.
+- I could see what I had changed. I could undo all of it that I had been told I could, and do it again. Undoing never
+  took away what someone else had done.
 - Where something newer was in the way, that was left as it was. I was told what of mine had no place, and could put it
   somewhere else.
 - I was told when what I deleted still took up space, and could free it, or delete for good from the start.
@@ -63,7 +64,8 @@ I want someone on another computer to use a folder of mine, and nothing else I h
 
 - They could use what is in that folder. A link in it that leads outside opened nothing for them.
 - I chose whether they could only read, or also add, replace and delete.
-- I could see what they had changed, and undo it. They couldn't erase what I needed for that, unless I had let them.
+- I could see what they had changed, and reverse any of it. They couldn't erase what I needed for that, unless I had let
+  them.
 - After I stopped offering the folder, they could no longer use it. What they had copied is theirs.
 
 ## Put it in my own application

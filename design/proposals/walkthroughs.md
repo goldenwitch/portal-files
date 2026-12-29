@@ -220,8 +220,8 @@ The person selects forty photos and deletes them, or sends three settings files 
 
 ## Undo and redo
 
-1. The person looks at the changes that were made. The application gets them from the giver's journal, if the offer
-   allows the taker to undo.
+1. The person looks at the changes that they made. The application gets those from the giver's journal, if the offer
+   allows undoing.
 2. They choose one, and *undo*. The giver looks at whether what the change left is still there, and does the reverse of
    each operation, the last one first. All of them are done or none:
 
@@ -233,8 +233,9 @@ The person selects forty photos and deletes them, or sends three settings files 
 3. The person sees it as it was, and can redo the change, which is the same the other way.
 
 - **A part of it was forgotten:** the change can't be undone, and the application doesn't offer that.
-- **What the change left has been changed since:** nothing is touched. The application shows what is there now. The
-  person can undo the later change first, or have what is held put back at another place.
+- **What the change left has been changed since,** by them or by someone else: nothing is touched. The application shows
+  what is there now. If the later change is theirs, they can undo that first. If it isn't, it stays, and they can have
+  what is held put back at another place.
 - **Something else has the name of what was deleted:** neither is touched. It can be put back at another place.
 - **The folder that it was in has gone, or is somewhere else now:** the person is told. If that was deleted or moved
   here, undoing that comes first.
@@ -265,8 +266,8 @@ program had saved a new file by the name of one of those.
 ## Look after what is held
 
 1. The application asks the library what is held for a folder that it offers, or for one offered to it that allows
-   undoing. Remainders are among it. The journal answers, with how large each is, whether or not the keeper can be
-   reached.
+   undoing, where it is told of the person's own changes alone. Remainders are among it. The journal answers, with how
+   large each is, whether or not the keeper can be reached.
 2. The person chooses what to forget, or the application does by its own rule: what is older than a month, all but the
    last few, or what takes most space.
 3. The giver records each as forgotten, and then erases it.
@@ -284,7 +285,8 @@ program had saved a new file by the name of one of those.
 1. The person who has the folder chooses it, and what the other may do: get, put, delete, undo, forget.
 2. Their application attaches a journal, and a keeper if they want one, and offers the folder. It sends the other side
    the description.
-3. The other person uses it as above. The owner sees each change in the journal, and can undo it.
+3. The other person uses it as above. The owner sees each change in the journal, with who made it. *Undo* is for the
+   owner's own. To reverse the other's, they choose the change, and the application says whose it is.
 4. The owner stops offering the folder. The giver ends what is under way, and answers nothing more in it. The journal
    stays, so the owner can still undo what was done.
 
