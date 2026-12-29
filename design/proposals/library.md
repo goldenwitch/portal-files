@@ -33,11 +33,15 @@ vocabulary](../vocabulary.md).
   change only what it saw, to go on with a copy only of the same contents, or not to get again what it has.
 - **A change can be undone and redone.** What it replaced or deleted is moved aside, and erased once the change is
   forgotten.
-- **What takes several steps is one change, where one record in the journal says that all of it is done.** Until that
-  record, it is reversed if anything stops it. What can't be reversed, which is erasing, comes after it.
-- **A change and forgetting go together where the application asks for that,** as in deleting something for good. It is
-  one request and one record, so the journal never has one without the other. The erasing is tried again until it has
-  worked.
+- **A request for a change is a list of operations, and all of them are done or none.** One operation is a list of one,
+  so there is one way to change anything. An application that wants each to be done or not by itself sends a request for
+  each.
+- **The operations are done in the order of the list,** each on what the ones before it left. What a list needs from the
+  taker comes first, so nothing is changed if that doesn't all come.
+- **A list is one change.** One record in the journal says that all of it is done, and one undo takes all of it back.
+  Until that record, it is reversed if anything stops it. So everything in a list has the same journal.
+- **What can't be reversed comes after that record,** which is erasing. A list can have forgetting in it, of what the
+  list itself replaces or deletes, or of what an earlier change did. The erasing is tried again until it has worked.
 - **An application attaches a journal and a keeper to a folder that it offers.** The journal records each change, and
   the keeper holds what was moved aside. Either can be the library's, in memory or in a folder on any computer, or the
   application's own. They only store and give back: the library makes every change and every check itself. Several
@@ -62,8 +66,8 @@ vocabulary](../vocabulary.md).
 - A journal or a keeper that fails, or never answers, MUST NOT lose a file, or keep the taker or a restart waiting
   without end.
 - A copy that isn't whole MUST be said not to be, with what is missing.
-- A request for a change and forgetting MUST come to be done whole or not at all, as the journal has it, whatever stops
-  it.
+- A list of operations MUST come to be done whole or not at all, whatever stops it. Where another program is in the way
+  of reversing it, the library MUST touch nothing of that program's, and MUST say what is left aside.
 
 ## What is built first
 
@@ -90,6 +94,7 @@ Reviews of an earlier draft found that these go wrong easily.
 - The journal and the keeper: one that did what it was asked and whose answer was lost; two folders that share a keeper;
   two programs with one journal; a deleted folder with files in it that are held for other changes; a change forgotten
   while it is being held.
-- A change and forgetting in one request: stopped before the record that says both are done, after it, and part-way
-  through the erasing.
+- A list: one that fails, or whose program stops, after each operation, while it is reversed, and part-way through the
+  erasing; two operations in it on one name; two lists at once on the same names; one that is reversed after another
+  program took a name that it needs.
 - Saving on Windows: `a:b` and `a?b`; `Makefile` and `makefile`; `CON`; a junction.

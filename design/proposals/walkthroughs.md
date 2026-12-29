@@ -13,6 +13,7 @@ what the person sees, and the library is what it calls.
 - **Move:** [move or rename](#move-or-rename)
 - **Delete:** [delete a file or a folder](#delete-a-file-or-a-folder), [delete for good](#delete-for-good)
 - **Take back:** [undo and redo](#undo-and-redo), [look after what is held](#look-after-what-is-held)
+- **Many at once:** [change several things together](#change-several-things-together)
 - **Around them:** [let someone use a folder](#let-someone-use-a-folder-and-take-it-back), [restart the giver's
   computer](#restart-the-givers-computer)
 
@@ -26,9 +27,9 @@ what the person sees, and the library is what it calls.
 - **The offer doesn't allow it, or has been taken back:** the giver says which, and does nothing. The application knows
   from the description what an offer allows, so it can leave out what isn't.
 - **The giver's system refuses:** nothing is changed, and the person is told why.
-- **Every change** is recorded before it is begun and again once it is done, and is answered after that. If the giver's
-  program stops between the two, it looks at what is there when it starts again, and records whether the change was
-  made. That needs a journal that outlasts the program.
+- **Every change** is a list of operations, most often of one. It is recorded before it is begun and again once it is
+  done, and is answered after that. If the giver's program stops between the two, it looks at what is there when it
+  starts again, and records whether the change was made. That needs a journal that outlasts the program.
 - **With no journal,** a change is made in the same way, and what it took out is then erased. The person is told
   beforehand that it can't be undone.
 
@@ -177,8 +178,8 @@ The person wants the space now, or wants nothing of it to be left.
 
 1. The person chooses *delete for good*. The application shows what will go, and that it can't be undone. If it wants
    the older contents of files in that folder gone too, it asks the library what is held for them.
-2. They say yes. The application makes one request: delete the folder, forget that, and forget the older contents that
-   it chose.
+2. They say yes. The application sends one list: delete the folder, forget that, and forget the older contents that it
+   chose.
 3. The giver checks that the offer allows all of it, and moves the folder aside.
 4. It records, in one record, that the folder is deleted and all of that is forgotten, and answers.
 5. It erases the folder and the rest, beside their places or in the keeper, and records that.
@@ -186,6 +187,26 @@ The person wants the space now, or wants nothing of it to be left.
 - **Something stops before 4:** the folder is put back, and nothing is forgotten.
 - **Something stops after 4, or the keeper can't be reached:** the journal says what is still to be erased. The giver
   goes on until it is, and the application can say meanwhile that something is left.
+
+## Change several things together
+
+The person selects forty photos and deletes them, or sends three settings files that have to match.
+
+1. The application asks itself what the person would want if one of them can't be done. If the rest should still be, it
+   sends a request for each, and shows which failed. If not, it sends one list, and the rest of this follows.
+2. The giver checks that the offer allows every operation, and that each file has the etag that was sent. If one
+   doesn't, nothing is done, and the application is told which.
+3. It gets every file that the list puts, and writes each beside its place.
+4. It does the operations in order, looking each time at what it took out.
+5. It records, in one record, that all of it is done, and answers. The person sees one change, and undoing it takes back
+   all of it.
+
+- **One can't be done after others were:** the giver reverses those, and says which one it was. The person sees
+  everything as it was.
+- **Another program takes a name while the giver reverses:** that file is left alone. The person is told what of theirs
+  is still aside, and can have it put back at another place.
+- **Another program looks during step 4:** it can see some done and some not, since a file system can't change several
+  names at once.
 
 ## Undo and redo
 
