@@ -6,6 +6,9 @@ Copy files and folders off another computer, and put files on it. The two comput
 Portal Files is a library, for applications that copy files between two computers.
 [Portal Rescue](https://github.com/goldenwitch/portal-rescue) is the one it is made for.
 
+- [The journeys](design/README.md): what people do with it, and how to tell that it worked.
+- [Vocabulary](design/vocabulary.md)
+
 ## Develop it
 
 You need the current stable Rust.
