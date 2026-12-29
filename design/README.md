@@ -50,10 +50,9 @@ and not see it until later.
 - Before anything was replaced or deleted, I could see what would go, and whether I could undo it. If a file that I
   chose had changed after I looked, it was left as it was, and I was told.
 - Renaming something, or moving it on the same disk, was as quick for a large folder as for a small file.
-- I could see what I had changed. I could undo all of it that I had been told I could, and do it again. Undoing never
-  took away what someone else had done.
-- Where something newer was in the way, that was left as it was. I was told what of mine had no place, and could put it
-  somewhere else.
+- I could see what I had changed. I could undo all of it that I had been told I could, and do it again.
+- Where I or someone else had put something newer there since, that was left as it was. I was told what of mine had no
+  place, and could put it somewhere else.
 - I was told when what I deleted still took up space, and could free it, or delete for good from the start.
 
 ## Let someone use one of my folders

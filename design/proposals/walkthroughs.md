@@ -22,18 +22,18 @@ what the person sees, and the library is what it calls.
 
 - **The person stops a copy:** the library tells the other side, which stops too. What a get has saved stays, and is
   said to be incomplete. What a put had written on the giver is erased.
-- **The connection is lost for a while:** everything waits, and goes on when it is back.
+- **The connection is lost for a while:** what is under way waits, and goes on when it is back.
 - **It is lost for good during a change:** the person doesn't know whether the change was made. In the next session the
   application asks what came of its request, by the name that it gave it.
 - **The offer doesn't allow it, or isn't offered any more:** the giver says which, and does nothing. The application
   knows from the description what an offer allows, so it can leave out what isn't.
-- **The giver's system refuses:** nothing is changed, and the person is told why.
+- **The giver's system refuses:** the change isn't made, and the person is told why.
 - **Every change** is a list of operations, most often of one. It is recorded before it is begun and again once it is
   done, and is answered after that. If the giver's program stops between the two, it reverses what was done when it
   starts again, which needs a journal that outlasts the program.
 - **Every outcome** is done, not done or not known yet, and can have a [remainder](library.md#outcomes). The application
-  shows the person what is in it: "your old `notes.txt` is safe, but another program has saved a file by that name". It
-  offers to put it somewhere else, or to forget it.
+  shows the person what is in it: "your old `notes.txt` is still held, and another program has saved a file by that
+  name". It offers to put it somewhere else, or to forget it.
 - **With no journal,** a change is made in the same way, and what it took out is then erased. The person is told
   beforehand that it can't be undone. If the program stops part-way through a list, nothing says what is left to
   reverse, and what was taken out stays aside. An application with no such journal does best to send lists of one.
@@ -138,7 +138,7 @@ what the person sees, and the library is what it calls.
 2. The giver ends each put under way in a folder that is moved, as for a delete.
 3. It moves it in one step that fails if the new name is taken. That takes as long for a large folder as for a small
    file, and nothing goes between the computers.
-4. The person sees it at its new place. Nothing is held, since nothing was lost.
+4. The person sees it at its new place. Nothing is held, since nothing was replaced or deleted.
 
 - **The new name is taken:** nothing is moved. The application shows what is there, and asks for another name, or
   deletes that first.
@@ -156,8 +156,8 @@ what the person sees, and the library is what it calls.
   and the second allows putting. If they have journals of their own, no one record can say that it is done, and the
   giver refuses.
 - **The new place is on the taker's computer:** each computer has its own journal, so it is two changes. The application
-  gets it, and deletes the first only once all of it is there. If something stops between, there are two, and never
-  none.
+  gets it, and deletes the first only once all of it is there. If something stops between, there is one on each
+  computer.
 - **A link in the folder led to something outside it:** it can lead elsewhere from the new place, since the link itself
   isn't changed.
 
@@ -211,10 +211,10 @@ The person selects forty photos and deletes them, or sends three settings files 
 5. It records, in one record, that all of it is done, and answers. The person sees one change, and undoing it takes back
    all of it.
 
-- **One can't be done after others were:** the giver reverses those, and says which one it was. The person sees
-  everything as it was.
+- **One can't be done after others were:** the giver reverses those, and says which one it was. The person sees the
+  photos where they were.
 - **Another program takes a name while the giver reverses:** its file is left alone, and what belongs there is the
-  remainder. The outcome is still *not done*: everything else is as it was.
+  remainder. The outcome is still *not done*, and the rest is where it was.
 - **Another program looks during step 4:** it can see some done and some not, since a file system can't change several
   names at once.
 
@@ -223,7 +223,7 @@ The person selects forty photos and deletes them, or sends three settings files 
 1. The person looks at the changes that they made. The application gets those from the giver's journal, if the offer
    allows undoing.
 2. They choose one, and *undo*. The giver looks at whether what the change left is still there, and does the reverse of
-   each operation, the last one first. All of them are done or none:
+   each operation, the last one first. As with any list, they are done as a whole:
 
    - a file or a folder that was put is taken out, and held. A folder that was made is, if it is empty
    - a file that was replaced is swapped with the old one, and the new one is held

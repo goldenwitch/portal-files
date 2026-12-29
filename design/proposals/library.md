@@ -17,7 +17,7 @@ vocabulary](../vocabulary.md).
   direction, and an application includes it twice, once for each.
 - **The application tells the other side what is offered,** when and how it likes. The library gives it a description of
   each offer to send, which is the same type for a folder, a file, a disk or a download. From it, the other side can
-  show the offer to a person, use it, and tell without asking for anything more:
+  show the offer to a person, use it, and tell:
   - what it is called, and whether it is a folder or the contents of one file
   - what it allows, and whether a change to it can be undone
   - how long the contents are, when they were last changed and their etag, where those are known
@@ -42,9 +42,9 @@ vocabulary](../vocabulary.md).
 
 ### Changes
 
-- **A request for a change is a list of operations, and all of them are done or none.** One operation is a list of one,
-  so there is one way to change anything. An application that wants each to be done or not by itself sends a request for
-  each.
+- **A request for a change is a list of operations, done as a whole.** If one can't be done, those before it are
+  reversed. One operation is a list of one, so there is one way to change anything. An application that wants each to be
+  done or not by itself sends a request for each.
 - **The operations are done in the order of the list,** each on what the ones before it left. What a list puts comes
   first, and waits on the disk that it is for, outside everything that the list changes. Etags are of the files as they
   were before the list.
@@ -64,7 +64,7 @@ vocabulary](../vocabulary.md).
 Every request for a change comes to one of these, and the journal has it, if there is one:
 
 - **Done:** all of the list.
-- **Not done:** none of it. The outcome says which operation couldn't be done, and why.
+- **Not done:** what had been done of it was reversed. The outcome says which operation couldn't be done, and why.
 - **Not known yet:** the giver doesn't know whether its record is in the journal. It does no more, and reverses nothing,
   until the journal can tell.
 
@@ -75,7 +75,7 @@ its own:
 - The outcome lists each thing in it, with the address that it is from and why it couldn't go there.
 - It is held like anything else, for as long as the application likes. It can be put back at its address once that is
   free, put at another, or forgotten.
-- The library touches nothing of the other program's to avoid one.
+- The library leaves the other program's file where it is.
 
 ### The journal and the keeper
 
@@ -91,13 +91,15 @@ its own:
   whether the keeper has it yet; put one back, at its own place or another; forget one or many; and check the keeper
   against the journal. Each of these goes into the journal. An application doesn't change what a journal or a keeper has
   by itself.
-- **What to hold, for how long, and when to ask the person are the application's to decide.** The library forgets
-  nothing unless it is told to.
+- **What to hold, for how long, and when to ask the person are the application's to decide.** The library doesn't forget
+  a change by itself.
 
 ## What any version of it must do
 
-- A giver MUST NOT give, change or delete anything outside an offered folder, whatever links are in it and whatever
-  another program does meanwhile. A get MUST NOT change anything.
+- A giver MUST NOT give, change or delete anything outside an offered folder, whatever links are in it, and also when
+  another program changes those meanwhile. A file that has another name elsewhere, and what is mounted in the folder,
+  are inside it.
+- A get MUST NOT write to what it reads.
 - A giver MUST NOT erase what it took from its place until that is forgotten or a keeper has it. Before it erases what a
   keeper has, it MUST check that it is still what the keeper was given. With no journal, it erases that once the change
   is made.
@@ -105,12 +107,12 @@ its own:
   what is held in it for a change that isn't forgotten.
 - A put file MUST NOT be at its place with only part of its contents. One that was got has all of them, or the
   application is told of each gap.
-- A list MUST come to be done or not done, whatever stops it, where the journal outlasts what stopped it. Whatever it
+- A list MUST come to be done or not done, whatever stops it, where the journal outlasts what stopped it. What it
   couldn't put back MUST be in the remainder.
-- A taker MUST NOT be able to forget a change unless the offer allows it, or to see, undo or forget another's, by any
-  means.
-- A journal or a keeper that fails, or never answers, MUST NOT lose a file, or keep the taker or a restart waiting
-  without end.
+- A taker MUST NOT be able to forget a change unless the offer allows it, or to see, undo or forget another's. That
+  includes making so many changes that an older one is dropped.
+- Where a journal or a keeper fails or doesn't answer, the giver MUST still have what the keeper hasn't said that it
+  holds, and MUST answer the taker, and let a restart go on, after a time that the application sets.
 
 ## What is built first
 
