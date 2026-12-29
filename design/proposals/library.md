@@ -3,7 +3,7 @@
 
 Two computers use each other's files over a session that an application has already started ([the
 journeys](../README.md)). This is what is decided. The contract, the interfaces and the limits are worked out in code,
-and written down from what works.
+and written down from what works. [The walkthroughs](walkthroughs.md) follow a person through it, step by step.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT
 RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14
