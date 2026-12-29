@@ -262,7 +262,7 @@ program had saved a new file by the name of one of those.
 - **The offer doesn't let the taker undo or forget:** the taker's application says that something was left, and the
   giver's own application settles it.
 
-
+## Look after what is held
 
 1. The application asks the library what is held for a folder that it offers, or for one offered to it that allows
    undoing. Remainders are among it. The journal answers, with how large each is, whether or not the keeper can be
