@@ -177,19 +177,19 @@ place, and doesn't erase it until the change is forgotten.
 
 ### In what order
 
-Every change goes through these steps, whatever is attached. Only the second and the fourth touch the files that people
-see, and only the first, third and fifth reach what is attached.
+Every change goes through these steps, whatever is attached, and so does each undo and redo. Only the second touches
+what people see, and only the others reach what is attached.
 
 | | Step | Who does it |
 |---|---|---|
-| 1 | Record what is about to be done | the journal |
-| 2 | Make the change, and check what was taken out | the giver, in the offered folder |
-| 3 | Record that it was made. The taker is answered here | the journal |
-| 4 | Leave what was taken out beside its place, until a keeper has it | the giver, in the offered folder |
-| 5 | Hold it somewhere else, and record that | the keeper, and then the journal |
+| 1 | Record what is about to be done, as `Planned` | the journal |
+| 2 | Do it, and check what was taken out. That stays beside its place | the giver, in the offered folder |
+| 3 | Record that it was done, as `Done`, and answer the taker | the journal |
+| 4 | Record that what was taken out is about to be held, as `Keeping`, hold it, and record that as `Kept` | the journal, and the keeper between the two |
+| 5 | Erase what is beside the place | the giver, in the offered folder |
 
-With no keeper attached, step 5 doesn't happen, and what was taken out stays beside its place. A keeper can take as long
-as it needs: the taker has its answer, and the change can be undone, before it starts.
+With no keeper attached, steps 4 and 5 don't happen, and what was taken out stays beside its place. A keeper can take as
+long as it needs: the taker has its answer, and the change can be undone, before it starts.
 
 ### Names beside the place
 
@@ -214,7 +214,7 @@ deleted.
 4. Where a version is to be replaced, it swaps the two files in one step, and checks what it took out. If that isn't the
    version named, it swaps them back and answers `Changed`. Only a file can be replaced: for anything else it answers
    `Occupied`.
-5. It flushes the folder, where the file system can, records the change as `Made`, and answers `Placed`.
+5. It flushes the folder, where the file system can, records the change as `Done`, and answers `Placed`.
 
 If a put ends in any other way, the giver MUST delete the file that it wrote, and record a change that was `Planned` as
 `Dropped`. A put that is stopped as it finishes can still be made, and is then in the journal.
@@ -222,7 +222,7 @@ If a put ends in any other way, the giver MUST delete the file that it wrote, an
 ### A delete
 
 The giver records it as `Planned`, moves the entry to a name of its own beside it, checks what it took out, records it
-as `Made`, and answers `Deleted`. If what it took out isn't the version named, it moves it back, records `Dropped`, and
+as `Done`, and answers `Deleted`. If what it took out isn't the version named, it moves it back, records `Dropped`, and
 answers `Changed`. The version of a folder says nothing of what is in the folders below it. The giver MUST answer
 `Changed` to a `Delete` that names no version, and `Refused` to one of the offer itself.
 
@@ -272,18 +272,30 @@ What any journal is held to:
 
 What the giver does with one:
 
-- A record starts with the version of the format, which is 1. The kinds are `Opened`, with the number of the offered
-  folder in its file system; `Planned`, with the change's number, its address, what it is, the versions and the names
-  beside the place; `Made`; `Dropped`; `Stray`; `Kept`, with the keeper's token; `Undone` and `Redone`; and `Forgotten`.
-- If `Planned` can't be appended, the giver MUST NOT make the change, and answers `Unwritable`. If a later one can't,
-  the change stands. The giver MUST try again, and MUST NOT start another change until the record is in.
-- After `Taken`, another program is using the journal. The giver MUST make no more changes in the folder, and tell its
-  application.
+- A record starts with the version of the format, which is 1, and then says what it is:
+
+  | Record | Says |
+  |---|---|
+  | `Opened` | the number of the offered folder in its file system |
+  | `Planned` | a change is about to be made, undone or redone: its number, its address, the versions before and after, and the names beside the place |
+  | `Done`, `Dropped` | what was planned was done, or wasn't |
+  | `Stray` | what was taken out wrongly and is still beside its place, and by what name |
+  | `Keeping`, `Kept` | a keeper is about to hold what the change took out, by this key, and does hold it |
+  | `Forgotten` | a change can't be undone any more, and what is held for it is about to be erased |
+  | `Erased` | what was held by this key, or by this name beside the place, is erased |
+
+- If `Planned` can't be appended, the giver MUST NOT make the change, and answers `Unwritable`. If `Done` can't, the
+  change stands, and the giver answers that it was made.
+- When it doesn't know whether a record arrived, or a later one than `Planned` failed, the giver MUST append the same
+  bytes at the same number again before any other record. Until that succeeds, it answers `Unwritable` to each further
+  change. A `Planned` that arrives after its change was refused is followed by `Dropped`.
+- After `Taken`, another program is using the journal. The giver MUST make no more changes in the folder. It puts back
+  what it has done and not recorded, or leaves what it took out beside its place, and tells its application.
 - The changes that a taker sees, and what can be undone, are worked out from the records from the first on. Numbers of
   changes go on from the last one in the journal.
 
 **With no journal attached,** nothing is recorded. A change has the number 0, it can't be undone, and what it took out
-is erased once it has been checked. A `Stray` stays beside its place, and the giver tells its application.
+is erased once it has been checked. What would be a `Stray` stays beside its place, and the giver tells its application.
 
 ### Undo, redo and forget
 
@@ -292,28 +304,42 @@ is erased once it has been checked. A `Stray` stays beside its place, and the gi
 - Changes can be undone in any order. The giver MUST NOT undo or redo one if what is there isn't the version that the
   change left: it answers `Changed`, `Occupied` or `Absent`. A folder that was made is taken out whatever its version,
   if it is the same folder and is empty, and otherwise the answer is `NotEmpty`.
-- What a keeper gives back is a new file, with another version. The giver MUST record that version in `Undone` or
-  `Redone`, and treat it as the one that it stands for, so that the change before it can be undone too.
-- **Forget** erases what is held for a change, beside its place or by the keeper, and frees that space. If that is a
-  folder with files beside their places in it that are held for other changes, the giver forgets those changes too.
+- What a keeper gives back is a new file, with another version. The giver writes it beside the place first, MUST record
+  its version in `Planned`, and treats it as the one that it stands for, so that the change before it can be undone too.
+- What an undo or a redo takes out is held in its turn, by a key of its own. What the keeper gave back is then erased
+  there.
+- **Forget** erases what is held for a change, beside its place or by the keeper, and frees that space. The giver MUST
+  record `Forgotten` first, then erase, and then record `Erased`. If that is a folder with files beside their places in
+  it that are held for other changes, the giver forgets those changes too.
 - The giver holds the last 100 changes that aren't forgotten, or as many as the application says. When there are that
   many, it forgets the oldest, if the offer allows forgetting. If not, it MUST answer `Full` to a further change, so
-  that the taker can't push out what the owner of the folder may want back. A `Stray` doesn't count.
+  that the taker can't push out what the owner of the folder may want back. A `Stray` doesn't count, and is forgotten
+  only when someone asks for that.
 - The taker can undo and redo a change that the offer would allow it to make, and forget one if the offer allows
   forgetting. The giver's own application can do all of these in any case.
 
 ### Opening and closing
 
-- When an application offers a folder with a journal that has records, the giver MUST first check that `Opened` is of
-  the same folder. If it isn't, it MUST NOT offer it. An application attaches the same journal in the next session, and
-  that is how changes outlast one.
-- For a change that is `Planned` and nothing after, the giver looks at the address and the names beside it. If the
-  change was made, it records `Made`. If not, it puts back what was taken out and records `Dropped`. Where what it finds
-  is neither, it touches nothing, and records what is beside the place as `Stray`.
-- For one that is `Made` with a keeper attached, and not `Kept`, it goes on from step 5.
+- While a folder is offered with a journal, the giver MUST hold a lock on the folder that no other program can also
+  hold, and MUST NOT offer it if it can't get one. On Linux that is `flock` on the opened folder.
+- When a journal has records, the giver MUST first check that `Opened` is of the same folder. If it isn't, it MUST NOT
+  offer it. An application attaches the same journal in the next session, and that is how changes outlast one.
+- The giver then finishes what was cut off, before it answers any request:
+  - A `Planned` with nothing after it: it looks at the address and the names beside it. If all of it was done, it
+    records `Done`. If not, it goes back to how things were before, and records `Dropped`. Where what it finds is
+    neither, it touches nothing, and records what is beside the place as `Stray`.
+  - A `Keeping` without a `Kept`: it has the keeper forget that key, and starts step 4 again.
+  - A `Kept` with the thing still beside its place, and a `Forgotten` without its `Erased`: it erases what is left.
 - When the application closes a journal that lasts, nothing is forgotten. When it closes one that doesn't, the giver
-  forgets every change first, since no one could find what was left. A program that stops before that leaves the files
-  beside their places.
+  forgets every change first, since no one could find what was left. It leaves each `Stray` beside its place, and tells
+  the application its name. A program that stops before that leaves the files beside their places.
+
+### How long an attached thing can take
+
+The application sets how long the giver waits for a journal, 30 seconds if it doesn't say, and how long for a keeper to
+take the next piece of what it is given, or to give one. After that, the giver goes on as if the call had failed with no
+word of whether it was done. So the taker gets its answer, and `leave` returns, whatever is attached. What isn't
+finished by then is finished when the journal is next opened.
 
 ## The keeper
 
@@ -321,31 +347,41 @@ A keeper holds what changes took out, so that it doesn't take up space in the of
 
 ```rust
 trait Keeper {
-    /// Holds the entries that change `change` took out, and gives a token of at most 1,024 bytes for them. It returns
-    /// once all of them are as safe as this keeper makes them.
-    async fn keep(&self, change: u64, entries: Entries) -> Result<Token, String>;
+    /// Holds the entries by `key`. It returns once all of them are as safe as this keeper makes them.
+    async fn keep(&self, key: &Key, entries: Entries) -> Result<(), String>;
     /// The entries, as they were given.
-    async fn give_back(&self, token: &Token) -> Result<Entries, String>;
-    /// Erases them. Erasing what isn't there is a success.
-    async fn forget(&self, token: &Token) -> Result<(), String>;
+    async fn give_back(&self, key: &Key) -> Result<Entries, String>;
+    /// Erases what is held by `key`, whole or in part. If nothing is, that is a success.
+    async fn forget(&self, key: &Key) -> Result<(), String>;
+    /// Whether what it holds outlasts the program.
+    fn lasts(&self) -> bool;
 }
 ```
 
 `Entries` is what a `Get` of the thing with everything below it gives, so a keeper needs to know nothing of the system
-that a file is from.
+that a file is from. A `Key` is 32 random bytes, which the giver makes for each thing that it has held, so one keeper
+can serve many folders.
 
-- A keeper MUST hold every entry whole, or fail and hold none. It MUST expect the same change again after a failure, and
-  let the new entries take the place of the old.
-- The giver MUST erase what is beside the place only once `Kept` is in the journal. Until then an undo uses what is
-  there.
-- The giver MUST NOT give a keeper what `Entries` can't hold all of: something with a gap, a `Broken` file, a `Missing`
-  or an `Other` in it, a file with another name elsewhere, or one that changed as it was read. That stays beside its
-  place. So does what a keeper failed to hold, and the giver tells its application of either.
-- What isn't in the library's model, such as access control lists, is lost when a keeper gives a file back. It isn't
-  lost by what stays beside its place.
-- If a keeper can't give something back, the undo is answered `Unwritable`, and nothing is changed.
+What any keeper is held to:
 
-A keeper needs a journal, since the token is in it.
+- It MUST hold every entry whole before `keep` succeeds. What it has of one that failed, it keeps by that key until it
+  is told to forget it, and MUST NOT give back.
+- It MUST take a second `keep` by the same key in place of the first.
+
+What the giver does with one:
+
+- It MUST erase what is beside the place only once `Kept` is in the journal. Until then an undo uses what is there. If a
+  change is undone or forgotten while it is being held, the giver stops that, and has the keeper forget the key.
+- It MUST NOT give a keeper what `Entries` can't hold all of: something with a gap, a `Broken` file, a `Missing` or an
+  `Other` in it, a file with another name elsewhere, or one that changed as it was read. The same goes for a folder with
+  files beside their places in it that are held for other changes. All of that stays beside its place. So does what a
+  keeper failed to hold, and the giver tells its application of either.
+- If a keeper can't give something back, the giver answers the undo with `Unwritable`, and changes nothing.
+- A keeper that lasts needs a journal that does, since the keys are in it. The giver MUST refuse such a keeper
+  without such a journal. The other way round is allowed: the giver then forgets what the keeper held when the journal is next opened.
+
+What isn't in the library's model, such as access control lists, is lost when a keeper gives a file back. It isn't lost
+by what stays beside its place.
 
 ## What can be attached
 
@@ -475,6 +511,7 @@ Rescue can move to it after the second.
   application runs them on what it makes.
 - The program stopped at every step of a change, an undo and a forget, and opened again with the same journal: each
   change is there or isn't, and nothing is lost.
-- A journal and a keeper that fail, or never answer, at every call.
+- A journal and a keeper that fail, that never answer, and that do what they were asked but say nothing, at every call:
+  the taker gets an answer, `leave` returns, and nothing is lost.
 - A giver that sends entries out of order or outside their folder: the taker cancels, and has written nothing outside.
 - Rescue's contract, including this one twice, compiles, and Rescue's own tests of files pass.
