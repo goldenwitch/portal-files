@@ -12,9 +12,11 @@ An application attaches two things to a folder that it offers: a [journal](#the-
 a [keeper](#the-keeper), which holds what was replaced or deleted. The library has some for one computer, and an
 application can attach its own, such as one that writes to storage elsewhere. The other side sees no difference.
 
-The key words MUST, SHOULD and MAY are as in [Portal Contracts'
-vocabulary](https://github.com/goldenwitch/portal-contracts/blob/main/spec/vocabulary.md), and the other words as in
-[this library's](../vocabulary.md).
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT
+RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14
+([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only
+when, they appear in all capitals, as shown here. The other words with a meaning of their own are in
+[the vocabulary](../vocabulary.md).
 
 ## The contract
 
