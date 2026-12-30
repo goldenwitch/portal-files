@@ -956,12 +956,19 @@ mod tests {
 
     #[test]
     fn a_file_that_was_altered_as_it_came_comes_again_by_another_name() {
-        let tree = made(&[("h/a", Altering(b"both".into())), ("h/b", file("both"))]);
-        let all = asked(&tree, 0, true, &["h/a", "h/b"]);
-        assert_eq!(
-            all[2..],
-            ["1 from 0: both", "altered", "2 from 0: both", "done"]
-        );
+        // In one message, and in more.
+        for length in [4, 10_000] {
+            let data = "b".repeat(length);
+            let altering = Altering(data.clone().into());
+            let tree = made(&[
+                ("h/a", altering),
+                ("h/b", file(&data)),
+                ("h/c", file(&data)),
+            ]);
+            let all = asked(&tree, 0, true, &["h/a", "h/b", "h/c"]);
+            let (one, two) = (format!("1 from 0: {data}"), format!("2 from 0: {data}"));
+            assert!(all[3..] == [&*one, "altered", &*two, "3 is 2", "done"]);
+        }
     }
 
     #[test]

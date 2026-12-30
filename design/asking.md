@@ -100,7 +100,8 @@ flowchart TB
 - **`altered`,** in `Brief` and `Whole`, says that the file has another length or time than when it was opened, so that
   what came can be some of the old and some of the new. A change that puts both back isn't told.
 - **A file that says that it is empty,** as the kernel's own do, is read to see whether that is so. If it isn't, no
-  `Have` counts for it, since its etag doesn't change with what is in it.
+  `Have` counts for it, since its etag doesn't change with what is in it. Some of the kernel's files, in
+  `/sys`, say a length that isn't so instead, and can be taken for the same.
 - **`Unopened`** and **`Broken`** say why, or that it is `gone`. Where the giver can't tell whether it is there still,
   it isn't said to be gone. The giver goes on to the next file.
 
