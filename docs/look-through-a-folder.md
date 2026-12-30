@@ -24,7 +24,10 @@ includes Portal Files' contract. [`sharing`](../sharing) has both sides of a sma
 2. **Include Portal Files' contract** in yours, once for each computer that offers folders, and add a message that
    carries a description, of `Description::LONGEST` bytes ([`sharing.contract`](../sharing/sharing.contract)). The build
    script says where the included contract comes from ([`build.rs`](../sharing/build.rs)).
-3. **Bind both roles** as each side of a session starts, in a Tokio runtime: `giver.bindings()` of a new `Giver`, and
+3. **Mint the community** with the settings that your whole contract needs, from `contracts_portal::session` ([the test
+   over a portal](../sharing/tests/over_a_portal.rs)). Each `include` of Portal Files' needs a little over 16 MiB of the
+   session's window for each side, which is all that Portal gives by default.
+4. **Bind both roles** as each side of a session starts, in a Tokio runtime: `giver.bindings()` of a new `Giver`, and
    `Taker::bindings()`. Make the `Taker` from what running the bindings returns ([`owner.rs`](../sharing/src/owner.rs),
    [`guest.rs`](../sharing/src/guest.rs)).
 
