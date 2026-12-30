@@ -11,11 +11,14 @@ computer that won't start.
 - **[Get a file](docs/get-a-file.md)** from the folder: save the file, resume a download that was cut off, and learn
   which parts of the file couldn't be read.
 
-The computer that offers a folder runs Linux 5.6 or later. The computer that gets files runs Linux or Windows.
+| | Linux | Windows |
+| --- | --- | --- |
+| Offer a folder | 5.6 or later | |
+| Look through a folder, and get files | ✓ | ✓ |
 
 ## Try it
 
-You need a computer with Linux 5.6 or later, git and the current stable Rust.
+On Linux, with git and the current stable Rust:
 
 ```sh
 git clone https://github.com/goldenwitch/portal-files
