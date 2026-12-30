@@ -1,8 +1,9 @@
 # Portal Files
 
 A Rust library for using the files on another computer. The two computers connect through
-[Portal](https://github.com/goldenwitch/portal), so the computer with the files needs no public address. Portal Files is
-made for applications that connect two computers for reasons of their own, such as rescuing a computer that won't start.
+[Portal](https://github.com/goldenwitch/portal). One of the two, whichever it is, needs an address that the other can
+reach. Portal Files is made for applications that connect two computers for reasons of their own, such as rescuing a
+computer that won't start.
 
 ## What the library does
 
