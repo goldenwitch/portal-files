@@ -45,8 +45,7 @@ For a file that was listed, the address is the folder's joined with the entry's 
 `Saving` from the folder on this computer and that name: `Saving::new("/home/ana/Downloads", entry.name.clone())`.
 
 - **Until all of it has come, the file has a name such as `beach.jpg.5f0c3a9e71d2b846.part`,** which no other file gets.
-  `Saving::part` says where it is. Once all of it is on the disk, it gets its name. It has the time that the giver says
-  it was last changed, and not the permissions that it has there.
+  `Saving::part` says where it is. Once all of it is on the disk, it gets its name. The saved file has the original's time of last change. The original's permissions aren't copied.
 - **Nothing in the folder is written over.** Where something is called `beach.jpg` already, the new file is `beach
   (2).jpg`. `renamed` says so, and `path` is where it is.
 - **A name that Windows can't have is written with `%` codes there:** `notes: today?` becomes `notes%3A today%3F`. That
@@ -99,7 +98,7 @@ async fn go_on<S: Session>(
 - **What came stays on the disk** in the `.part` file when a `Saving` is dropped, and a new one doesn't take it up.
   `discard` deletes it.
 
-[How a file is saved](../design/saving.md) has charts of all that can come of it.
+[How a file is saved](../design/saving.md) has charts of what can happen to a file that is being saved.
 
 ## Go on after the application has restarted
 
