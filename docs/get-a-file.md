@@ -197,7 +197,7 @@ What `from_bytes` finds:
 ## Without saving it
 
 `Getting::next` gives the pieces themselves, for an application that shows a file or sends it on. Each is `Data`, or a
-`Gap` of some length. The giver reads no more than about four megabytes ahead of what the application takes, so a slow
+`Gap` of some length. The giver reads no more than about eight megabytes ahead of what the application takes, so a slow
 application slows the giver, and neither has the whole file in memory.
 
 `Want::Unless` asks for a file only if its etag is another than the one that the application has. If it isn't, the

@@ -35,6 +35,8 @@ pub(crate) struct Reader {
     at: u64,
     /// How much was just passed over.
     in_a_row: u64,
+    /// Whether any of it couldn't be read.
+    gaps: bool,
 }
 
 impl Reader {
@@ -47,6 +49,7 @@ impl Reader {
             first: None,
             at: from,
             in_a_row: 0,
+            gaps: false,
         };
         if from == 0 {
             reader.read_first();
@@ -57,6 +60,11 @@ impl Reader {
     /// How the file was as it was opened.
     pub(crate) fn state(&self) -> &State {
         &self.state
+    }
+
+    /// Whether the file is as long as the system says, and all of it that was given could be read.
+    pub(crate) fn is_sure(&self) -> bool {
+        self.length == Some(self.state.length) && !self.gaps
     }
 
     /// How long it is; none where that can't be told.
@@ -88,20 +96,37 @@ impl Reader {
         self.first = Some(data);
     }
 
+    /// All of a file that has `most` bytes at most, and whether it was changed since it was opened. None where it is longer, or
+    /// can't be had so, and then [`Reader::next`] gives it.
+    pub(crate) fn whole(&mut self, most: usize) -> Option<(Vec<u8>, bool)> {
+        let length = self.length;
+        let first = self
+            .first
+            .take_if(|first| first.len() <= most && length == Some(first.len() as u64))?;
+        if self.file.still_there() == Ok(true) {
+            let same = self.file.state().is_ok_and(|now| now == self.state);
+            return Some((first, !same));
+        }
+        self.first = Some(first);
+        None
+    }
+
     /// The next of it. At its end, or once it is broken, this isn't asked again.
     pub(crate) fn next(&mut self) -> Read {
         let next = self.read_next();
         // Looked at after it was read, so that nothing that was written since it was moved is given.
-        if self.file.still_there() {
-            next
-        } else {
-            Read::Broken(None)
+        match self.file.still_there() {
+            Ok(true) => next,
+            Ok(false) => Read::Broken(None),
+            Err(why) => Read::Broken(Some(why)),
         }
     }
 
     fn read_next(&mut self) -> Read {
         let piece = match self.first.take() {
             Some(data) => Ok(data),
+            // A disk that fails can fail to say that there is no more.
+            None if self.length == Some(self.at) => Ok(Vec::new()),
             None => self.piece(),
         };
         match piece {
@@ -119,6 +144,7 @@ impl Reader {
                 let length = self.gap();
                 self.at = self.at.saturating_add(length);
                 self.in_a_row += length;
+                self.gaps = true;
                 Read::Gap(length)
             }
         }

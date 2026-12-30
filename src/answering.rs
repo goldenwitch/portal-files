@@ -12,15 +12,10 @@ use crate::description::Id;
 use crate::files::{self, Ask, Have, Start, ask};
 use crate::giver::Asked;
 use crate::reading::{Read, Reader};
-use crate::tree::{Entries, Found, Is, NotOpened, State, Tree};
+use crate::solver::{Folder, Next, Solver};
+use crate::tree::{Entries, Found, Is, NotOpened, Tree};
 
-/// How many entries are read at a time.
-const AT_ONCE: usize = 64;
-
-/// How many entries of a folder come before what is in the files among them.
-const TOGETHER: usize = 1000;
-
-/// How many bytes of what the taker has are remembered, and of the folders that are yet to be gone into.
+/// How many bytes of what the taker has are remembered, of the folders that are yet to be gone into, and of the large files.
 const REMEMBERED: usize = 64 << 20;
 
 /// How many files that came whole are remembered.
@@ -30,7 +25,7 @@ const WHOLE: usize = 100_000;
 const STEPS: usize = 10;
 
 /// The most bytes of a file in one message, of a reason, and of a name: `files.contract`'s sizes for them.
-const DATA: usize = 16384;
+const DATA: usize = 8192;
 const REASON: usize = 1024;
 const NAME: usize = 1024;
 
@@ -134,43 +129,22 @@ struct Walk {
     /// How many more of each may be sent.
     entries: u64,
     bytes: u64,
-    /// None is one that is no address.
-    starts: VecDeque<Option<Address>>,
-    haves: HashMap<Address, Have>,
-    /// How many bytes more of these, and of `folders`, are remembered.
+    /// The etag of each file that the taker has, and how far.
+    haves: HashMap<Address, (Vec<u8>, u64)>,
+    /// How many bytes more of these are remembered.
     room: usize,
-    room_for_folders: usize,
+    solver: Solver,
     /// The number of the last entry that has one.
     number: u64,
     ready: VecDeque<ask::Answering>,
-    /// The files whose contents are next.
-    files: VecDeque<(u64, Address)>,
-    /// The folders that are yet to be gone into, the next one last.
-    folders: Vec<Below>,
-    folder: Option<Within>,
+    /// The folder that is listed, and none of its entries where it couldn't be opened.
+    folder: Option<(Folder, Box<dyn Entries>)>,
     file: Option<(u64, Reader)>,
     /// What was read of that and isn't sent yet.
     data: VecDeque<u8>,
-    /// The files that came whole, by their disk and etag.
-    whole: HashMap<(u64, Vec<u8>), u64>,
+    /// The files that came whole, by their etags.
+    whole: HashMap<Vec<u8>, u64>,
     room_for_whole: usize,
-}
-
-/// A folder to go into.
-struct Below {
-    entry: u64,
-    address: Address,
-    level: u64,
-}
-
-/// The folder that is gone through.
-struct Within {
-    folder: Below,
-    entries: Option<Box<dyn Entries>>,
-    /// How many more of its entries come before the contents of the files among them.
-    left: usize,
-    /// How it ended, once it has.
-    ended: Option<ask::Answering>,
 }
 
 impl Walk {
@@ -182,14 +156,11 @@ impl Walk {
             contents: ask.contents,
             entries: ask.entries,
             bytes: ask.bytes,
-            starts: VecDeque::new(),
             haves: HashMap::new(),
             room,
-            room_for_folders: room,
+            solver: Solver::new(room),
             number: 0,
             ready: VecDeque::new(),
-            files: VecDeque::new(),
-            folders: Vec::new(),
             folder: None,
             file: None,
             data: VecDeque::new(),
@@ -199,22 +170,17 @@ impl Walk {
     }
 
     fn start(&mut self, address: Vec<u8>) {
-        match self.room_for_folders.checked_sub(address.len() + 1) {
-            Some(room) => {
-                self.room_for_folders = room;
-                self.starts.push_back(Address::read(address));
-            }
-            None => self.ready = [ask::Answering::TooMany].into(),
+        if self.solver.start(Address::read(address)).is_err() {
+            self.ready = [ask::Answering::TooMany].into();
         }
     }
 
     fn have(&mut self, have: Have) {
-        let size = have.address.len() + have.etag.len() + size_of::<Have>();
-        if let Some(room) = self.room.checked_sub(size)
-            && let Some(address) = Address::read(have.address.clone())
+        if let Some(address) = Address::read(have.address)
+            && let Some(room) = self.room.checked_sub(address.size() + have.etag.len())
         {
             self.room = room;
-            self.haves.insert(address, have);
+            self.haves.insert(address, (have.etag, have.from));
         }
     }
 
@@ -228,83 +194,85 @@ impl Walk {
         if let Some(ready) = self.ready.pop_front() {
             return Some(ready);
         }
-        if !self.starts.is_empty() {
-            self.look(tree);
-        } else if let Some(mut within) = self.folder.take_if(|within| within.reads_on()) {
-            self.enter(&mut within);
-            self.folder = Some(within);
-        } else if let Some((file, address)) = self.files.pop_front() {
-            return Some(self.open(tree, file, &address));
-        } else if let Some(within) = &mut self.folder {
-            let ended = within.ended.take();
-            if ended.is_some() {
-                self.folder = None;
-                return ended;
-            }
-            within.left = TOGETHER;
-        } else if let Some(folder) = self.folders.pop() {
-            self.room_for_folders += folder.address.size();
-            self.folder = Some(Within::new(tree, folder));
-        } else {
-            return Some(ask::Answering::Done);
+        match self.solver.next() {
+            Next::Look(start) => self.look(tree, start),
+            Next::Enter(folder) => self.enter(tree, folder),
+            Next::List(most) => self.list(most),
+            Next::Read(file, address) => return Some(self.open(tree, file, &address)),
+            Next::Over => return Some(ask::Answering::Done),
         }
         None
     }
 
-    /// Looks at the next places to start at.
-    fn look(&mut self, tree: &dyn Tree) {
-        for _ in 0..AT_ONCE {
-            let Some(start) = self.starts.pop_front() else {
-                return;
-            };
-            let (address, (link, is)) = match start {
-                Some(address) => {
-                    let found = tree.look(&address);
-                    (address, found)
-                }
-                None => (Address::offer(), (false, Is::Astray)),
-            };
-            let name = Vec::new();
-            self.found(0, 0, address, Found { name, link, is });
-        }
+    /// Looks at a place to start at.
+    fn look(&mut self, tree: &dyn Tree, start: Option<Address>) {
+        let (address, (link, is)) = match start {
+            Some(address) => {
+                let found = tree.look(&address);
+                (address, found)
+            }
+            None => (Address::offer(), (false, Is::Astray)),
+        };
+        let name = Vec::new();
+        self.found(0, 0, address, Found { name, link, is });
     }
 
-    /// Reads the next entries of a folder.
-    fn enter(&mut self, within: &mut Within) {
-        let Some(entries) = &mut within.entries else {
+    /// Opens a folder to be listed.
+    fn enter(&mut self, tree: &dyn Tree, folder: Folder) {
+        let why = match tree.list(&folder.address) {
+            Ok(entries) => {
+                self.folder = Some((folder, entries));
+                return;
+            }
+            Err(NotOpened::Unreadable(why)) => Some(why),
+            Err(NotOpened::Absent) => None,
+        };
+        self.solver.listed(0, false);
+        self.ready.push_back(cut(folder.entry, why.as_deref()));
+    }
+
+    /// Reads the next entries of the folder that is listed, `most` of them at most.
+    fn list(&mut self, most: usize) {
+        let Some((folder, mut entries)) = self.folder.take() else {
             return;
         };
-        let mut read = Vec::new();
-        let mut ended = None;
-        while read.len() < AT_ONCE.min(within.left) {
+        let (mut read, mut ended) = (Vec::new(), None);
+        while read.len() < most {
             match entries.next() {
                 Some(Ok(found)) => read.push(found),
                 Some(Err(why)) => {
-                    ended = Some(cut(within.folder.entry, Some(&why)));
+                    ended = Some(cut(folder.entry, Some(&why)));
                     break;
                 }
                 None => {
-                    let folder = within.folder.entry;
+                    let folder = folder.entry;
                     ended = Some(files::Listed { folder }.into());
                     break;
                 }
             }
         }
         // Looked at after they were read, so that nothing that came to it since it was moved is given.
-        if !entries.still_there() {
-            within.ended = Some(cut(within.folder.entry, None));
-            return;
+        let gone = match entries.still_there() {
+            Ok(true) => None,
+            Ok(false) => Some(cut(folder.entry, None)),
+            Err(why) => Some(cut(folder.entry, Some(&why))),
+        };
+        if gone.is_some() {
+            read.clear();
+            ended = gone;
         }
-        within.left -= read.len();
-        within.ended = ended;
+        self.solver.listed(read.len(), ended.is_none());
         for found in read {
-            let (under, level) = (within.folder.entry, within.folder.level + 1);
             let address = match Name::new(&*found.name) {
-                Ok(name) => within.folder.address.join(&name),
+                Ok(name) => folder.address.join(&name),
                 // One that is too long to send isn't gone into.
                 Err(_) => Address::offer(),
             };
-            self.found(under, level, address, found);
+            self.found(folder.entry, folder.level + 1, address, found);
+        }
+        match ended {
+            Some(ended) => self.ready.push_back(ended),
+            None => self.folder = Some((folder, entries)),
         }
     }
 
@@ -329,16 +297,15 @@ impl Walk {
             Is::Folder => {
                 self.number = entry;
                 if level < self.levels && (level == 0 || !link) {
-                    let Some(room) = self.room_for_folders.checked_sub(address.size()) else {
-                        self.ready.push_back(ask::Answering::TooMany);
-                        return;
-                    };
-                    self.room_for_folders = room;
-                    self.folders.push(Below {
+                    let folder = Folder {
                         entry,
                         address,
                         level,
-                    });
+                    };
+                    if self.solver.folder(folder).is_err() {
+                        self.ready.push_back(ask::Answering::TooMany);
+                        return;
+                    }
                 }
                 let folder = files::Folder {
                     entry,
@@ -351,7 +318,7 @@ impl Walk {
             Is::File(state) => {
                 self.number = entry;
                 if self.contents {
-                    self.files.push_back((entry, address));
+                    self.solver.file(entry, address, state.length);
                 }
                 let file = files::File {
                     entry,
@@ -390,26 +357,47 @@ impl Walk {
             Err(not) => {
                 let why = match &not {
                     NotOpened::Unreadable(why) => Some(&**why),
-                    NotOpened::Absent | NotOpened::Other => None,
+                    NotOpened::Absent => None,
                 };
                 let (gone, reason) = reason(why);
                 return files::Unopened { file, gone, reason }.into();
             }
         };
         let have = self.haves.get(address);
-        let have = have.filter(|have| have.etag == state.etag);
-        let from = have.map_or(0, |have| have.from);
-        // The kernel's own files can say that they have no length.
-        let all = from == u64::MAX || (state.length > 0 && from >= state.length);
-        if all {
-            self.came(file, &state);
+        let have = have.filter(|(etag, _)| *etag == state.etag);
+        let from = have.map(|(_, from)| *from);
+        // The kernel's own files say that they are empty, and when they were changed can't be gone by.
+        let says_empty = state.length == 0;
+        if !says_empty {
+            if from.is_some_and(|from| from >= state.length) {
+                self.came(file, state.etag);
+                return files::Had { file }.into();
+            }
+            if let Some(first) = self.whole.get(&state.etag) {
+                let first = *first;
+                return files::Same { file, first }.into();
+            }
+        }
+        let start = from.filter(|_| !says_empty).unwrap_or(0);
+        let mut reader = Reader::new(opened, state, start);
+        if says_empty && reader.length() == Some(0) && from.is_some() {
             return files::Had { file }.into();
         }
-        if let Some(first) = self.whole.get(&(state.disk, state.etag.clone())) {
-            let first = *first;
-            return files::Same { file, first }.into();
+        let most = usize::try_from(self.bytes).unwrap_or(DATA).min(DATA);
+        if let Some((data, altered)) = reader.whole(most) {
+            self.bytes = self.bytes.saturating_sub(data.len() as u64);
+            if !altered && reader.is_sure() {
+                self.came(file, reader.state().etag.clone());
+            }
+            let brief = files::Brief {
+                file,
+                changed: reader.state().changed.cast_unsigned(),
+                etag: reader.state().etag.clone(),
+                altered,
+                data,
+            };
+            return brief.into();
         }
-        let reader = Reader::new(opened, state, from);
         let (state, length) = (reader.state(), reader.length());
         let opened = files::Opened {
             file,
@@ -417,15 +405,16 @@ impl Walk {
             length: length.unwrap_or(0),
             changed: state.changed.cast_unsigned(),
             etag: state.etag.clone(),
-            from,
+            from: start,
         };
         self.file = Some((file, reader));
         opened.into()
     }
 
-    fn came(&mut self, file: u64, state: &State) {
+    /// Remembers a file that the taker has whole.
+    fn came(&mut self, file: u64, etag: Vec<u8>) {
         if self.whole.len() < self.room_for_whole {
-            self.whole.insert((state.disk, state.etag.clone()), file);
+            self.whole.insert(etag, file);
         }
     }
 
@@ -453,8 +442,8 @@ impl Walk {
             }
             Read::Gap(length) => files::Gap { length }.into(),
             Read::Whole(altered) => {
-                if !altered {
-                    self.came(file, reader.state());
+                if !altered && reader.is_sure() {
+                    self.came(file, reader.state().etag.clone());
                 }
                 return Some(files::Whole { altered }.into());
             }
@@ -465,27 +454,6 @@ impl Walk {
         };
         self.file = Some((file, reader));
         Some(next)
-    }
-}
-
-impl Within {
-    fn new(tree: &dyn Tree, folder: Below) -> Self {
-        let (entries, ended) = match tree.list(&folder.address) {
-            Ok(entries) => (Some(entries), None),
-            Err(NotOpened::Unreadable(why)) => (None, Some(cut(folder.entry, Some(&why)))),
-            Err(NotOpened::Absent | NotOpened::Other) => (None, Some(cut(folder.entry, None))),
-        };
-        Self {
-            folder,
-            entries,
-            left: TOGETHER,
-            ended,
-        }
-    }
-
-    /// Whether more of its entries come before anything else.
-    fn reads_on(&self) -> bool {
-        self.ended.is_none() && self.left > 0
     }
 }
 
@@ -516,7 +484,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::tree::Contents;
+    use crate::tree::{Contents, State};
 
     /// What is at each address, and what is in it if it is a file. A link has the address that it leads to.
     #[derive(Clone, Default)]
@@ -567,7 +535,6 @@ mod tests {
             length: length as u64,
             changed: 0,
             etag: format!("{number}:{length}:{time}").into_bytes(),
-            disk: 0,
         }
     }
 
@@ -625,8 +592,11 @@ mod tests {
             Some(Ok(found))
         }
 
-        fn still_there(&self) -> bool {
-            !self.1.ends_with("moved")
+        fn still_there(&self) -> Result<bool, String> {
+            if self.1.ends_with("unsure") {
+                return Err("too many open files".into());
+            }
+            Ok(!self.1.ends_with("moved"))
         }
     }
 
@@ -658,8 +628,8 @@ mod tests {
             Ok(read)
         }
 
-        fn still_there(&self) -> bool {
-            true
+        fn still_there(&self) -> Result<bool, String> {
+            Ok(true)
         }
     }
 
@@ -795,6 +765,13 @@ mod tests {
                     format!("cut {}: {} {}", it.folder, it.gone, it.reason)
                 }
                 Said::Answering(A::Opened(it)) => format!("{} from {}: ", it.file, it.from),
+                Said::Answering(A::Brief(it)) => {
+                    told.push(format!("{} from 0: {}", it.file, name(&it.data)));
+                    if !it.altered {
+                        continue;
+                    }
+                    "altered".to_owned()
+                }
                 Said::Answering(A::Had(it)) => format!("had {}", it.file),
                 Said::Answering(A::Same(it)) => format!("{} is {}", it.file, it.first),
                 Said::Answering(A::Unopened(it)) => {
@@ -891,30 +868,31 @@ mod tests {
             "folder 7 in 1: to-a by a link",
             "file 8 in 1: to-two by a link",
             "unread in 1: unread, a bad sector",
-            "broken: false a bad sector",
+            "listed 1",
             "4 from 0: ",
             "unopened 6: false no",
             "8 from 0: two",
-            "listed 1",
         ];
-        assert_eq!(all[..15], root);
+        assert_eq!(all[..14], root);
         let below = [
             "file 9 in 5: a",
             "file 10 in 5: b",
+            "listed 5",
             "9 from 0: both",
             "10 is 9",
-            "listed 5",
             "folder 11 in 2: deep",
             "file 12 in 2: two",
             "folder 13 in 2: up by a link",
-            "12 is 8",
             "listed 2",
+            "12 is 8",
             "file 14 in 11: one",
-            "14 from 0: one",
             "listed 11",
+            "14 from 0: one",
+            // It is large.
+            "broken: false a bad sector",
             "done",
         ];
-        assert_eq!(all[15..], below);
+        assert_eq!(all[14..], below);
     }
 
     #[test]
@@ -927,11 +905,15 @@ mod tests {
             ("cut/c", file("c")),
             ("moved", Folder),
             ("moved/secret", file("secret")),
+            ("unsure", Folder),
+            ("unsure/secret", file("secret")),
         ]);
-        let all = asked(&tree, 9, true, &["cut", "moved", ""]);
-        let cut = ["file 7 in 1: a", "7 is 6", "cut 1: false a bad sector"];
+        let all = asked(&tree, 9, true, &["cut", "moved", "unsure"]);
+        let cut = ["file 4 in 1: a", "cut 1: false a bad sector", "4 from 0: a"];
         assert_eq!(all[all.len() - 4..all.len() - 1], cut);
         assert!(all.contains(&"cut 2: true ".to_owned()));
+        // What can't be told isn't said to be gone.
+        assert!(all.contains(&"cut 3: false too many open files".to_owned()));
         assert!(!all.iter().any(|said| said.contains("secret")), "{all:?}");
     }
 
@@ -961,11 +943,9 @@ mod tests {
         // It is known by its address and its etag.
         let elsewhere = told(&[("b", "a:6:0", 6)], &["a"]);
         assert_eq!(elsewhere[1], "1 from 0: abcdef");
+        // Nothing is all of an empty file.
         let none = |from| told(&[("none", "none:0:0", from)], &["none"])[1].clone();
-        assert_eq!(
-            (none(0), none(u64::MAX)),
-            ("1 from 0: ".into(), "had 1".into())
-        );
+        assert_eq!((none(0), none(u64::MAX)), ("had 1".into(), "had 1".into()));
         // One that the taker has is one that it needn't get by another name, though it has some of that.
         let both = ["h/a", "h/b"];
         let had = told(&[("h/a", "h:4:0", 4), ("h/b", "h:4:0", 1)], &both);
@@ -976,12 +956,34 @@ mod tests {
 
     #[test]
     fn a_file_that_was_altered_as_it_came_comes_again_by_another_name() {
-        let tree = made(&[("h/a", Altering(b"both".into())), ("h/b", file("both"))]);
-        let all = asked(&tree, 0, true, &["h/a", "h/b"]);
-        assert_eq!(
-            all[2..],
-            ["1 from 0: both", "altered", "2 from 0: both", "done"]
-        );
+        // In one message, and in more.
+        for length in [4, 10_000] {
+            let data = "b".repeat(length);
+            let altering = Altering(data.clone().into());
+            let tree = made(&[
+                ("h/a", altering),
+                ("h/b", file(&data)),
+                ("h/c", file(&data)),
+            ]);
+            let all = asked(&tree, 0, true, &["h/a", "h/b", "h/c"]);
+            let (one, two) = (format!("1 from 0: {data}"), format!("2 from 0: {data}"));
+            assert!(all[3..] == [&*one, "altered", &*two, "3 is 2", "done"]);
+        }
+    }
+
+    #[test]
+    fn a_file_comes_in_one_message_if_it_fits() {
+        for (length, from, brief) in [(8192, 0, true), (8193, 0, false), (8192, 1, false)] {
+            let tree = made(&[("a", File(vec![b'a'; length], 0))]);
+            let etag = format!("a:{length}:0");
+            let haves = [("a", &*etag, from)];
+            let all = answer(&tree, walk(&ask(0, true), &["a"], &haves, REMEMBERED));
+            let came = matches!(all[1], Said::Answering(ask::Answering::Brief(_)));
+            assert_eq!(came, brief, "{length} {from}");
+            let from = usize::try_from(from).unwrap();
+            let data = format!("1 from {from}: {}", "a".repeat(length - from));
+            assert_eq!(told(&all)[1], data);
+        }
     }
 
     #[test]
@@ -1001,19 +1003,23 @@ mod tests {
             told(&answer(&tree, walk(&ask, &[""], haves, REMEMBERED)))
         };
         let all = limited(4, 8, &[]);
-        assert_eq!(all.last().unwrap(), "done");
+        assert_eq!(all[4], "listed 1");
+        let after = |all: Vec<String>| all[5..].to_vec();
         assert_eq!(
-            all[4..7],
-            ["2 from 0: aaaaaa", "3 from 0: bb", "4 from 0: "]
+            after(all),
+            ["2 from 0: aaaaaa", "3 from 0: bb", "4 from 0: ", "done"]
         );
         assert_eq!(limited(3, 8, &[])[3..], ["too many"]);
         assert_eq!(limited(0, 8, &[]), ["too many"]);
-        assert_eq!(limited(4, 4, &[])[4..], ["2 from 0: aaaa", "too long"]);
+        assert_eq!(after(limited(4, 4, &[])), ["2 from 0: aaaa", "too long"]);
         // It goes on from there.
         let rest = limited(4, 4, &[("a", "a:6:0", 4)]);
-        assert_eq!(rest[4..6], ["2 from 4: aa", "3 from 0: bb"]);
-        assert_eq!(limited(4, 7, &[])[5..], ["3 from 0: b", "too long"]);
-        assert_eq!(limited(4, 6, &[])[5..], ["3 from 0: ", "too long"]);
+        assert_eq!(
+            after(rest),
+            ["2 from 4: aa", "3 from 0: bb", "4 from 0: ", "done"]
+        );
+        assert_eq!(after(limited(4, 7, &[]))[1..], ["3 from 0: b", "too long"]);
+        assert_eq!(after(limited(4, 6, &[]))[1..], ["3 from 0: ", "too long"]);
     }
 
     #[test]
@@ -1025,27 +1031,47 @@ mod tests {
             ("folder", Folder),
             ("other", Folder),
         ]);
-        let one = size_of::<Have>() + "a".len() + "a:1:0".len();
+        let address = Address::read("a".into()).unwrap().size();
+        let one = address + "a:1:0".len();
         let haves = [("a", "a:1:0", 1), ("b", "b:1:0", 1)];
         for (room, last) in [(2 * one, "had 2"), (2 * one - 1, "2 from 0: b")] {
-            let all = told(&answer(
-                &tree,
-                walk(&ask(0, true), &["a", "b"], &haves, room),
-            ));
-            assert_eq!(all[2..], ["had 1", last, "done"]);
+            let starts = ["a", "b"];
+            let mut walk = walk(&ask(0, true), &starts, &[], REMEMBERED);
+            walk.room = room;
+            for (address, etag, from) in haves {
+                let (address, etag) = (address.into(), etag.into());
+                walk.have(Have {
+                    address,
+                    etag,
+                    from,
+                });
+            }
+            assert_eq!(told(&answer(&tree, walk))[2..], ["had 1", last, "done"]);
         }
-        // A start takes a byte more than its address, and so does a folder to go into.
         for (room, starts, last) in [
-            (4, &["a", "b"][..], "done"),
-            (3, &["a", "b"], "too many"),
-            // It has room again once it goes into the first.
-            (1 + 1 + 7 + 6, &[""], "done"),
-            (1 + 1 + 7 + 5, &[""], "done"),
-            (1 + 7 + 5, &[""], "too many"),
+            (2 * address, &["a", "b"][..], "done"),
+            (2 * address - 1, &["a", "b"], "too many"),
         ] {
             let all = told(&answer(&tree, walk(&ask(9, false), starts, &[], room)));
             assert_eq!(all.last().unwrap(), last, "{room} {starts:?}");
         }
+    }
+
+    #[test]
+    fn a_file_with_gaps_comes_again_by_another_name() {
+        let gappy = || Breaking(b"0123456789".into(), 4);
+        let tree = made(&[("h/a", gappy()), ("h/b", gappy())]);
+        let walk = walk(&ask(0, true), &["h/a", "h/b"], &[], REMEMBERED);
+        let all = answer(&tree, walk);
+        let gaps = all.iter().filter_map(|said| match said {
+            Said::Reading(ask::Reading::Gap(it)) => Some(it.length),
+            _ => None,
+        });
+        assert_eq!(gaps.collect::<Vec<_>>(), [6, 6]);
+        assert_eq!(
+            told(&all)[2..],
+            ["1 from 0: 0123", "2 from 0: 0123", "done"]
+        );
     }
 
     #[test]
@@ -1089,28 +1115,27 @@ mod tests {
     fn a_thousand_entries_come_before_what_is_in_the_files_among_them() {
         let mut walk = walk(&ask(1, true), &[""], &[], REMEMBERED);
         let tree = Wide(2500);
-        assert!(matches!(
-            walk.answer(&tree),
-            Some(ask::Answering::Folder(_))
-        ));
-        for together in [1000, 1000, 500] {
-            for _ in 0..together {
-                let said = walk.answer(&tree);
-                assert!(matches!(said, Some(ask::Answering::File(_))), "{said:?}");
-            }
-            for _ in 0..together {
-                let said = walk.answer(&tree);
-                assert!(
-                    matches!(said, Some(ask::Answering::Unopened(_))),
-                    "{said:?}"
-                );
+        let kind = |said: Option<ask::Answering>| match said {
+            Some(ask::Answering::Folder(_)) => "folder",
+            Some(ask::Answering::File(_)) => "file",
+            Some(ask::Answering::Unopened(_)) => "unopened",
+            Some(ask::Answering::Listed(_)) => "listed",
+            Some(ask::Answering::Done) => "done",
+            said => panic!("{said:?}"),
+        };
+        let mut came: Vec<(&str, usize)> = Vec::new();
+        while came.last().is_none_or(|last| last.0 != "done") {
+            let said = kind(walk.answer(&tree));
+            match came.last_mut() {
+                Some((last, many)) if *last == said => *many += 1,
+                _ => came.push((said, 1)),
             }
         }
-        assert!(matches!(
-            walk.answer(&tree),
-            Some(ask::Answering::Listed(_))
-        ));
-        assert!(matches!(walk.answer(&tree), Some(ask::Answering::Done)));
+        let batch = |many| [("file", many), ("unopened", many)];
+        let mut all = vec![("folder", 1)];
+        all.extend([batch(1000), batch(1000)].concat());
+        all.extend([("file", 500), ("listed", 1), ("unopened", 500), ("done", 1)]);
+        assert_eq!(came, all);
     }
 
     /// What a taker has of each file: its etag, and what came.
@@ -1144,6 +1169,11 @@ mod tests {
                     assert_eq!(of.1.len() as u64, it.from);
                     of.0 = etag;
                 }
+                Said::Answering(ask::Answering::Brief(it)) => {
+                    came += it.data.len();
+                    let etag = String::from_utf8(it.etag).unwrap();
+                    has.insert(names[&it.file].clone(), (etag, it.data));
+                }
                 Said::Answering(ask::Answering::Same(it)) => {
                     let first = has[&names[&it.first]].clone();
                     has.insert(names[&it.file].clone(), first);
@@ -1173,7 +1203,7 @@ mod tests {
         };
         let mut whole = Has::new();
         let messages = asked(&whole).len();
-        assert_eq!(messages, 40);
+        assert_eq!(messages, 35);
         let bytes = take(asked(&whole), messages, &mut whole);
         assert_eq!(bytes, "one".len() + "two".len() + "both".len() + 40_000);
         for first in 0..=messages {

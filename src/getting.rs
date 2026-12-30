@@ -27,7 +27,7 @@ pub enum Want {
 /// The next of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Piece {
-    /// Its next bytes, 16,384 at most.
+    /// Its next bytes, 8,192 at most.
     Data(Vec<u8>),
     /// This many bytes can't be read by the giver. What comes next is after them.
     Gap(u64),
@@ -41,6 +41,8 @@ pub struct Getting<S: Session> {
     etag: Etag,
     at: u64,
     most: u64,
+    /// All of it, where it came so, and whether it was changed meanwhile.
+    brief: Option<(Vec<u8>, bool)>,
     /// How it ended, once it has: whether the file changed meanwhile.
     ended: Option<Result<bool, NotGot>>,
 }
@@ -97,6 +99,7 @@ impl<S: Session> Getting<S> {
             etag: Etag(file.etag),
             at: 0,
             most,
+            brief: None,
             ended: None,
         };
         match (getting.answer.next().await?, want) {
@@ -108,8 +111,20 @@ impl<S: Session> Getting<S> {
                 match want {
                     Want::Rest { etag, .. } if etag != getting.etag => return Err(NotGot::Changed),
                     Want::Rest { from, .. } if from == getting.at => {}
+                    // The giver can't tell whether it is the same.
+                    Want::Rest { .. } if getting.at == 0 => return Err(NotGot::Changed),
                     Want::Whole | Want::Unless(_) if getting.at == 0 => {}
                     _ => return Err(NotGot::Fault),
+                }
+            }
+            (ask::Received::Brief(brief), want) if brief.file == file.entry => {
+                getting.length = Some(brief.data.len() as u64);
+                getting.changed = time(brief.changed.cast_signed());
+                getting.etag = Etag(brief.etag);
+                match want {
+                    Want::Rest { etag, .. } if etag != getting.etag => return Err(NotGot::Changed),
+                    Want::Rest { from: 1.., .. } => return Err(NotGot::Changed),
+                    _ => getting.brief = Some((brief.data, brief.altered)),
                 }
             }
             (ask::Received::Had(had), Want::Unless(_)) if had.file == file.entry => {
@@ -172,6 +187,11 @@ impl<S: Session> Getting<S> {
     }
 
     async fn take(&mut self) -> Result<Option<Piece>, NotGot> {
+        if let Some((data, altered)) = self.brief.take() {
+            self.ended = Some(Ok(altered));
+            self.at = data.len() as u64;
+            return Ok((!data.is_empty()).then_some(Piece::Data(data)));
+        }
         let (piece, length) = match self.answer.next().await? {
             ask::Received::Data(it) => {
                 let length = it.data.len() as u64;

@@ -129,6 +129,18 @@ async fn a_link_gives_what_is_in_the_folder_and_nothing_from_outside() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_of_the_systems_own_files_isnt_taken_for_the_same() {
+    let (owner, guest) = session().await;
+    let offer = shared(&owner, &guest, Path::new("/")).await;
+    let address = at(&["proc", "uptime"]);
+    let get = |want| within(guest.taker.get(&offer, &address, want, 1000));
+    let etag = get(Want::Whole).await.expect("got").etag().clone();
+    assert!(get(Want::Unless(etag.clone())).await.is_ok());
+    let rest = get(Want::Rest { etag, from: 3 }).await;
+    assert_eq!(rest.err(), Some(NotGot::Changed));
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_systems_own_files_come_though_they_say_a_wrong_length() {
     let (owner, guest) = session().await;
     let offer = shared(&owner, &guest, Path::new("/")).await;

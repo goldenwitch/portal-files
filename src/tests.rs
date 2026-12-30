@@ -30,7 +30,7 @@ impl Tree for Failing {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -57,8 +57,8 @@ struct Failed {
 }
 
 impl Entries for Failed {
-    fn still_there(&self) -> bool {
-        true
+    fn still_there(&self) -> Result<bool, String> {
+        Ok(true)
     }
 
     fn next(&mut self) -> Option<Result<Found, String>> {
@@ -207,7 +207,7 @@ async fn a_folder_comes_a_page_at_a_time_and_whole_only_as_far_as_was_asked() {
         let entries = within(listing.expect("asked").whole(most)).await;
         assert_eq!(entries.map(|entries| entries.len()), whole);
         idle().await;
-        assert!(read.load(Ordering::SeqCst) < most + 400);
+        assert!(read.load(Ordering::SeqCst) < most + 1200);
     }
 }
 
@@ -248,7 +248,7 @@ impl Tree for Slow {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -269,8 +269,8 @@ impl Entries for Slowly {
         (self.0 <= 65).then_some(Ok(Found { name, link, is }))
     }
 
-    fn still_there(&self) -> bool {
-        true
+    fn still_there(&self) -> Result<bool, String> {
+        Ok(true)
     }
 }
 
@@ -293,7 +293,7 @@ impl Tree for Stuck {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -343,7 +343,7 @@ impl Tree for One {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -358,8 +358,8 @@ impl Entries for Once {
         self.0.take().map(Ok)
     }
 
-    fn still_there(&self) -> bool {
-        true
+    fn still_there(&self) -> Result<bool, String> {
+        Ok(true)
     }
 }
 
@@ -410,7 +410,7 @@ async fn a_folder_is_read_no_faster_than_it_is_taken_and_no_more_once_it_is_let_
     next(&mut listing).await.expect("listed");
     idle().await;
     let ahead = read.load(Ordering::SeqCst);
-    assert!(ahead <= 400, "{ahead} were read for one that was taken");
+    assert!(ahead <= 1200, "{ahead} were read for one that was taken");
     drop(listing);
     idle().await;
     assert_eq!(read.load(Ordering::SeqCst), ahead);
@@ -458,7 +458,7 @@ async fn a_listing_ends_with_its_offer_and_with_the_session() {
         came += 1;
     };
     assert_eq!(ended, NotListed::Unoffered);
-    assert!(came <= 260, "{came} came");
+    assert!(came <= 1030, "{came} came");
     let again = names(&taker, &gone, &root).await;
     assert_eq!(again, (Vec::new(), Some(NotListed::Unoffered)));
     // The other offer of the same folder goes on, until the session doesn't.

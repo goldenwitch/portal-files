@@ -61,7 +61,7 @@ async fn a_file_is_saved_as_it_is_and_has_its_name_only_once_all_of_it_has_come(
         told.push(far);
     }));
     let saved = saved.await.expect("saved");
-    let each = (0..=12).map(|n| n * 16_384).chain([200_000]);
+    let each = (0..=24).map(|n| n * 8192).chain([200_000]);
     assert_eq!(told, each.collect::<Vec<_>>());
     let path = here.path().join("beach.jpg");
     assert_eq!(

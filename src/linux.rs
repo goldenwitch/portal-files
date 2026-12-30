@@ -62,21 +62,14 @@ impl Tree for Root {
     }
 
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
-        let not = |error| match error {
-            // Either what is there is no folder, or something on the way isn't, and then nothing is there.
-            Errno::NOTDIR => match open_in(&self.0, address.as_bytes(), OFlags::PATH) {
-                Ok(_) => NotOpened::Other,
-                Err(_) => NotOpened::Absent,
-            },
-            error => not_opened(error),
-        };
-        let folder = open_in(&self.0, address.as_bytes(), OFlags::DIRECTORY).map_err(not)?;
-        let entries = Dir::read_from(&folder).map_err(not)?;
+        let folder = open_in(&self.0, address.as_bytes(), OFlags::DIRECTORY).map_err(not_opened)?;
+        let entries = Dir::read_from(&folder).map_err(not_opened)?;
         Ok(Box::new(Listed {
             root: self.0.clone(),
             address: address.as_bytes().to_owned(),
             folder,
             entries,
+            lost: Vec::new(),
         }))
     }
 
@@ -89,13 +82,13 @@ impl Tree for Root {
             Ok(FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile)
         };
         if !is_file(&found)? {
-            return Err(NotOpened::Other);
+            return Err(NotOpened::Absent);
         }
         // Another program can have put something else there, which isn't waited for.
         let flags = OFlags::NONBLOCK.union(OFlags::NOCTTY);
         let file = open_in(&self.0, address, flags).map_err(not_opened)?;
         if !is_file(&file)? {
-            return Err(NotOpened::Other);
+            return Err(NotOpened::Absent);
         }
         Ok(Box::new(Read {
             root: self.0.clone(),
@@ -114,10 +107,13 @@ fn not_opened(error: Errno) -> NotOpened {
     }
 }
 
-/// Whether what is at `address` now is what `opened` is.
-fn is_at(root: &OwnedFd, address: &[u8], opened: &Stat) -> Result<bool, Errno> {
-    let there = rustix::fs::fstat(open_in(root, address, OFlags::PATH)?)?;
-    Ok((opened.st_dev, opened.st_ino) == (there.st_dev, there.st_ino))
+/// Whether what is at `address` now is what `opened` is, or why that can't be told.
+fn is_at(root: &OwnedFd, address: &[u8], opened: &Stat) -> Result<bool, String> {
+    match open_in(root, address, OFlags::PATH).and_then(rustix::fs::fstat) {
+        Ok(there) => Ok((opened.st_dev, opened.st_ino) == (there.st_dev, there.st_ino)),
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Ok(false),
+        Err(error) => Err(why(error)),
+    }
 }
 
 struct Read {
@@ -137,11 +133,10 @@ impl Contents for Read {
         rustix::io::retry_on_intr(|| rustix::io::pread(&self.file, &mut *into, at)).map_err(why)
     }
 
-    fn still_there(&self) -> bool {
-        rustix::fs::fstat(&self.file).is_ok_and(|mine| {
-            // One that was deleted, or that another has taken the place of, is nowhere else.
-            mine.st_nlink == 0 || is_at(&self.root, &self.address, &mine).unwrap_or(false)
-        })
+    fn still_there(&self) -> Result<bool, String> {
+        let mine = rustix::fs::fstat(&self.file).map_err(why)?;
+        // One that was deleted, or that another has taken the place of, is nowhere else.
+        Ok(mine.st_nlink == 0 || is_at(&self.root, &self.address, &mine)?)
     }
 }
 
@@ -150,16 +145,23 @@ struct Listed {
     address: Vec<u8>,
     folder: OwnedFd,
     entries: Dir,
+    /// The names that were listed and couldn't be found.
+    lost: Vec<Vec<u8>>,
 }
 
 impl Entries for Listed {
-    fn still_there(&self) -> bool {
-        self.is_there().unwrap_or(false)
+    fn still_there(&self) -> Result<bool, String> {
+        let mine = rustix::fs::fstat(&self.folder).map_err(why)?;
+        // The offered folder itself is held open, so it is at its address though it was deleted.
+        Ok(mine.st_nlink > 0 && is_at(&self.root, &self.address, &mine)?)
     }
 
     fn next(&mut self) -> Option<Result<Found, String>> {
         loop {
-            let entry = match self.entries.next()? {
+            let Some(entry) = self.entries.next() else {
+                return self.next_lost();
+            };
+            let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => return Some(Err(why(error))),
             };
@@ -168,8 +170,8 @@ impl Entries for Listed {
                 continue;
             }
             match rustix::fs::statat(&self.folder, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW) {
-                // It has gone since the folder was read.
-                Err(Errno::NOENT) => {}
+                // It has gone since the folder was read, or the disk lists what it hasn't got.
+                Err(Errno::NOENT) => self.lost.push(name.to_owned()),
                 Err(error) => {
                     let is = Is::Unread(why(error));
                     let name = name.to_owned();
@@ -188,10 +190,21 @@ impl Entries for Listed {
 }
 
 impl Listed {
-    fn is_there(&self) -> Result<bool, Errno> {
-        let mine = rustix::fs::fstat(&self.folder)?;
-        // The offered folder itself is held open, so it is at its address though it was deleted.
-        Ok(mine.st_nlink > 0 && is_at(&self.root, &self.address, &mine)?)
+    /// The next of what couldn't be found and is listed still, once all else was given.
+    fn next_lost(&mut self) -> Option<Result<Found, String>> {
+        while let Some(name) = self.lost.pop() {
+            let listed = match Dir::read_from(&self.folder) {
+                Ok(entries) => entries,
+                Err(error) => return Some(Err(why(error))),
+            };
+            let mut listed = listed.filter_map(Result::ok);
+            if listed.any(|entry| entry.file_name().to_bytes() == name) {
+                let is = Is::Unread("it is listed, and can't be found".to_owned());
+                let link = false;
+                return Some(Ok(Found { name, link, is }));
+            }
+        }
+        None
     }
 
     /// What the link `name` in this folder leads to.
@@ -228,13 +241,12 @@ fn state(stat: &Stat) -> State {
         .st_mtime
         .saturating_mul(1_000_000_000)
         .saturating_add(i64::try_from(stat.st_mtime_nsec).unwrap_or(0));
-    // The disk's own number for the file, which a move keeps.
-    let etag = [stat.st_ino, length, changed.cast_unsigned()];
+    // The disk's own number for the file, which a move keeps, and the disk's.
+    let etag = [stat.st_dev, stat.st_ino, length, changed.cast_unsigned()];
     State {
         length,
         changed,
         etag: etag.map(u64::to_le_bytes).concat(),
-        disk: stat.st_dev,
     }
 }
 
@@ -269,6 +281,47 @@ mod tests {
         assert_eq!(look("nowhere"), (true, false, true));
         assert_eq!(look("gone"), (false, false, true));
         assert_eq!(root.look(&Address::offer()), (false, Is::Folder));
+    }
+
+    #[test]
+    fn two_files_have_different_etags_though_only_their_disks_differ() {
+        let root = Root::open(Path::new("/")).expect("a folder");
+        let mut stat = rustix::fs::fstat(&*root.0).expect("it");
+        let one = state(&stat).etag;
+        assert_eq!(state(&stat).etag, one);
+        stat.st_dev += 1;
+        assert_ne!(state(&stat).etag, one);
+    }
+
+    #[test]
+    fn what_cant_be_told_isnt_said_to_be_gone() {
+        let root = Root::open(Path::new("/")).expect("a folder");
+        let stat = rustix::fs::fstat(&*root.0).expect("it");
+        let at = |address: &[u8]| is_at(&root.0, address, &stat);
+        assert_eq!(at(b""), Ok(true));
+        assert_eq!(at(b"proc"), Ok(false));
+        assert_eq!(at(b"no such file"), Ok(false));
+        assert_eq!(at(&[b'a'; 5000]), Err("File name too long".to_owned()));
+    }
+
+    #[test]
+    fn a_name_that_is_listed_and_cant_be_found_is_told_of() {
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(folder.path().join("listed"), "1").expect("written");
+        let root = Root::open(folder.path()).expect("a folder");
+        let opened = open_in(&root.0, b"", OFlags::DIRECTORY).expect("a folder");
+        let mut listed = Listed {
+            root: root.0.clone(),
+            address: Vec::new(),
+            entries: Dir::read_from(&opened).expect("it"),
+            folder: opened,
+            // As a disk that lists what it hasn't got leaves them, and one that has gone.
+            lost: vec![b"listed".to_vec(), b"gone".to_vec()],
+        };
+        let mut next = || listed.next().map(|found| found.expect("an entry").is);
+        assert!(matches!(next(), Some(Is::File(_))));
+        assert!(matches!(next(), Some(Is::Unread(_))));
+        assert_eq!(next(), None);
     }
 
     #[test]

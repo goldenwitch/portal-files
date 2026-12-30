@@ -1,132 +1,78 @@
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 # How a taker asks
 
-A taker says what it wants of an offer in one **ask**: where to start, how many levels down to go, whether to send what is in the
-files, and what it has already. The giver looks that up on its own disk, and sends it in one stream. The taker sends its whole ask
-before the giver answers, so no file waits for a request of its own.
+A taker says what it wants of an offer in one **ask**: where to start, how many levels down to go, whether to send what
+is in the files, and what it has already. The giver looks that up on its own disk, and answers in one stream. The taker
+sends its whole ask before the giver answers, so no file waits for a request of its own.
 
-[How a file is saved](saving.md) says what becomes of each file that comes, and [the vocabulary](vocabulary.md) defines the words.
-
-| To | Starts at | Levels down | Contents | Says that it has |
+| To | Starts at | Levels down | Contents | Has |
 | --- | --- | --- | --- | --- |
 | look through a folder | the folder | 1 | no | |
 | see how much is in a folder | the folder | all | no | |
 | get a file | the file | 0 | yes | |
-| get a file unless it is the same | the file | 0 | yes | all of it, by its etag |
+| get a file unless it is the same | the file | 0 | yes | all of it |
 | get a folder | the folder | all | yes | |
 | get what a person chose | each of those | all | yes | |
 | go on with a get | as before | as before | yes | each file that came, and how far |
 
-## The conversation
+[`files.contract`](../files.contract) has the messages and their fields, in [Portal Contracts'
+notation](https://github.com/goldenwitch/portal-contracts/blob/main/docs/notation.md). [The vocabulary](vocabulary.md)
+defines the words.
+
+## An answer
+
+A taker asks for all of a folder that has a photo of 5 MB, a note of 300 bytes, and a folder with one more note. This
+comes:
 
 ```text
-kind ask = taker:Ask(offer exact 16, levels u64, contents bool, entries u64, bytes u64) asking
-asking = taker:Start(address bytes 32768) asking
-       / taker:Have(address bytes 32768, etag bytes 64, from u64) asking
-       / taker:Go answering
-
-answering = giver:Folder(entry u64, under u64, name bytes 1024, link bool) answering
-          / giver:File(entry u64, under u64, name bytes 1024, link bool, length u64, changed u64, etag bytes 64) answering
-          / giver:Other(under u64, name bytes 1024, link bool) answering
-          / giver:Absent(under u64, name bytes 1024) answering
-          / giver:Unread(under u64, name bytes 1024, link bool, reason text 1024) answering
-          / giver:Listed(folder u64) answering
-          / giver:Cut(folder u64, gone bool, reason text 1024) answering
-          / giver:Opened(file u64, sized bool, length u64, changed u64, etag bytes 64, from u64) reading
-          / giver:Had(file u64) answering
-          / giver:Same(file u64, first u64) answering
-          / giver:Unopened(file u64, gone bool, reason text 1024) answering
-          / giver:Done / giver:TooMany / giver:TooLong / giver:Unoffered
-
-reading = giver:Data(data bytes 16384) reading
-        / giver:Gap(length u64) reading
-        / giver:Whole(altered bool) answering
-        / giver:Broken(gone bool, reason text 1024) answering
-        / giver:TooLong / giver:Unoffered
-
-limit ask 16
-pace ask giver 256
-cancel ask taker 0
+Folder  1  in 0                     the start
+Folder  2  in 1, "letters"
+File    3  in 1, "note.txt"         300 bytes
+File    4  in 1, "photo.jpg"        5,000,000 bytes
+Listed  1                           that was all of folder 1
+Brief   3                           all that is in the note
+File    5  in 2, "to-ana.txt"       200 bytes
+Listed  2
+Brief   5
+Opened  4                           from byte 0
+Data                                as often as it takes
+Whole
+Done
 ```
 
-An address is the names from the offer down, with a slash between each two, and is empty for the offer itself. A name is any bytes but a
-slash and a zero, and is not `.` or `..`. `gone` says that something isn't there any more, and otherwise it can't be read. A time is nanoseconds from the start of 1970 in UTC, as 64-bit two's complement. A reason is
-for a person to read.
+## What the taker sends
 
-### What the taker sends
-
-- **`Ask`:** `levels` is how many levels down to go from each start: 0 is the start alone, 1 what is in it too, and the largest `u64` all of it.
-  `entries` and `bytes` are the most to
-  send of each: `entries` counts the messages that have a name, and `bytes` what is in `Data`.
-- **`Start`:** a place to start at.
-- **`Have`:** the taker has the file at this address, with this etag, as far as the byte numbered `from`. That is the largest `u64` for all of
-  it, however long.
+- **`Ask`:** `levels` is how many levels down to go from each start. 0 is the start alone, 1 what is in it too, and the
+  largest `u64` all of it. `entries` and `bytes` are the most to send: `entries` counts the messages that have a name,
+  and `bytes` what is in the files.
+- **`Start`:** the address of a place to start at.
+- **`Have`:** the taker has the file at this address, with this etag, as far as the byte numbered `from`. That is the
+  largest `u64` for all of it, however long.
 - **`Go`:** the ask is complete.
 
-### The entries that the giver sends
+## The entries
 
-A `Folder` and a `File` carry a number of their own, `entry`, which later messages call them by. The giver counts these up from 1. `under` is
-the number of the folder that an entry is in.
+Each `Folder` and `File` has a number, by which later messages call it. The giver counts them up from 1. `under` is the
+number of the folder that an entry is in, and 0 for a start.
 
-- The giver answers each `Start` in order with one entry, which has `under` 0 and no name.
-- **`Folder`** and **`File`** say what is there. `link` says that the name is of a link, and that this is what it leads to.
-- **`Other`** is neither a folder nor a file, such as a device.
-- **`Absent`** has nothing in the offer behind it: a start where nothing is, or a link that leads nowhere or out of the offer.
+- For each `Start` there is one entry, in the same order, with no name.
+- **`Folder`** and **`File`** say what is there. `link` says that the name is of a link, and that this is what it leads
+  to.
+- **`Other`** is neither, such as a device.
+- **`Absent`** has nothing in the offer behind it: a start where nothing is, or a link that leads nowhere or out of the
+  offer.
 - **`Unread`** couldn't be looked at, so the giver doesn't know what it is.
-- **`Listed`** says that this was all of a folder, and **`Cut`** that the rest of it can't be read, or that it is gone. One of the two comes
-  for each folder that the giver goes into.
 
-A folder that is some levels below its start is gone into if `levels` is more than that, and the start itself if `levels` isn't 0. The starts
-have no `Listed` of their own. A folder is not gone into by a link, unless that is a start: it can be above the start, or have its own name
-elsewhere in the answer. An application that wants what is in it asks for it as a start.
+The giver goes into each folder that is fewer than `levels` levels below its start. It doesn't go into one by a link,
+unless the link is a start: that folder can contain the start, or have its own name elsewhere in the answer. After all
+that is in a folder that it goes into comes one of these:
 
-### The contents that the giver sends
+- **`Listed`:** that was all of it.
+- **`Cut`:** the rest of it can't be read, or it is `gone`.
 
-Where contents are asked for, each `File` gets one of these, by its number. It is the first of them that is so:
+## The contents
 
-- **`Unopened`:** it can't be read, or is gone.
-- **`Had`:** the taker has all of it, by the `Have` for its address, and it still has that etag.
-- **`Same`:** it came whole as entry `first`, or the taker had it there, by another name or from another start, and it still has the etag that it
-  had then.
-- **`Opened`:** it comes now, from the byte numbered `from`. That is what the `Have` for its address said, if it still has that etag, and 0
-  otherwise. The rest is how the file is as it is opened, which can differ from what `File` said. Where `sized` is false, the giver can't tell
-  the length, and `length` is 0.
-
-After `Opened` come **`Data`**, the next bytes, and **`Gap`**, this many bytes that can't be read, until one of:
-
-- **`Whole`:** this was its end. `altered` says that it was changed since it was opened, so that what came can be some of the old and some of
-  the new.
-- **`Broken`:** no more of it can be read, or it was moved out from where it was. The giver goes on to the next file.
-
-### How the answer ends
-
-- **`Done`:** this was all.
-- **`TooMany`** or **`TooLong`:** there is more than `entries` or `bytes` allow.
-- **`Unoffered`:** there is no such offer now.
-
-The `pace` lets the giver send 256 messages more than the taker has taken, which is about 4 MB of a file at most. Without one, a giver would
-read as fast as its disk can, and hold in memory all that the connection hasn't carried yet.
-
-## What the giver does
-
-```mermaid
-flowchart TB
-    go([Go]) --> starts[Send an entry<br/>for each start]
-    starts --> first["Send the contents of<br/>each file among them (below)"]
-    first --> next{Is there a folder<br/>yet to go into?}
-    next -- no --> done([Done])
-    next -- yes --> list[Send its next entries,<br/>1,000 at most]
-    list --> read["Send the contents of<br/>each file among them (below)"]
-    read --> more{Is there more<br/>in this folder?}
-    more -- yes --> list
-    more -- no --> ended[Listed, or Cut]
-    ended --> next
-```
-
-Where contents aren't asked for, the giver leaves out those two steps. It goes through a folder and all that is below it before the next folder beside it. The entries come before the contents of the files among
-them, so the taker can say how much is to come of those.
-
-What becomes of one file:
+Where contents are asked for, one of these comes for each `File`, unless the answer ends first:
 
 ```mermaid
 flowchart TB
@@ -134,55 +80,67 @@ flowchart TB
     open -- no --> unopened([Unopened])
     open -- yes --> has{Is there a Have for its<br/>address, with its etag?}
     has -- "yes, for all of it" --> had([Had])
-    has -- "for some of it, or no" --> sent{Did it come whole<br/>already, as it is now?}
+    has -- "no, or for some of it" --> sent{Has it come whole<br/>already in this answer,<br/>with this etag?}
     sent -- yes --> same([Same])
-    sent -- "no, but there is<br/>a Have for some of it" --> rest[Opened, from there]
-    sent -- no --> whole[Opened, from 0]
-    rest & whole --> reading[Data and Gap]
-    reading -- "its end" --> all([Whole])
-    reading -- "the disk stops,<br/>or it is moved out" --> broken([Broken])
+    sent -- no --> fits{Does the taker have<br/>none of it, and is it<br/>8,192 bytes at most?}
+    fits -- yes --> brief([Brief])
+    fits -- no --> opened[Opened]
+    opened --> data[Data and Gap]
+    data -- "its end" --> whole([Whole])
+    data -- "the disk stops, or<br/>it is moved away" --> broken([Broken])
 ```
 
-The giver bounds what it remembers for an ask, whatever the taker sends:
+- **`Same`** says as which entry it came, by another name or from another start. One that was `Had` counts too, and one
+  that had a `Gap` doesn't.
+- **`Brief`** has all of a file in one message.
+- **`Opened`** says from which byte it comes: from where a `Have` with this etag says, and otherwise from 0. It says
+  again how long the file is and when it was changed, which can differ from what `File` said. Where `sized` is false,
+  the giver can't tell how long it is.
+- **`Gap`** is this many bytes that can't be read.
+- **`altered`,** in `Brief` and `Whole`, says that the file has another length or time than when it was opened, so that
+  what came can be some of the old and some of the new. A change that puts both back isn't told.
+- **A file that says that it is empty,** as the kernel's own do, is read to see whether that is so. If it isn't, no
+  `Have` counts for it, since its etag doesn't change with what is in it. Some of the kernel's files, in
+  `/sys`, say a length that isn't so instead, and can be taken for the same.
+- **`Unopened`** and **`Broken`** say why, or that it is `gone`. Where the giver can't tell whether it is there still,
+  it isn't said to be gone. The giver goes on to the next file.
 
-- **Each `Have`,** up to 64 MiB. It passes over those after that, and sends those files again.
+## The end
+
+- **`Done`:** that was all.
+- **`TooMany`:** there are more entries than `entries`, or more folders than the giver can remember.
+- **`TooLong`:** there is more in the files than `bytes`. It can come part-way through one.
+- **`Unoffered`:** there is no such offer now.
+
+The taker stops an answer by cancelling it. What came before any of these is good.
+
+To go on, it asks for the same again, with a `Have` for each file of which something came. That gets past `TooLong`, and
+past an answer that was cut off, as long as the giver can remember each `Have`. A folder of more than about 300,000
+files is best asked for in parts. It doesn't get past `TooMany`, for which the taker asks for more entries, or for one
+of the folders at a time.
+
+## What comes first
+
+One small part of the giver, the **solver**, says what to read next. It reads nothing itself. It goes by these, the
+first that applies:
+
+1. Send what was read.
+2. Look at the next start.
+3. List on in the folder that it is in, up to 1,000 entries.
+4. Read the small files that this found. A file is small if it is 65,536 bytes long at most, or doesn't say how long it
+   is.
+5. Go on with that folder, or into the next. It goes through all that is below a folder before the next beside it.
+6. Read the large files, in the order that it found them.
+
+So entries come before contents, for the taker to say how much is to come of them, and small files before large ones, so
+that most files are whole early. A taker can't count on this order, but only on what the sections above say, so that a
+better one can take its place.
+
+## What it holds
+
+- **What is on its way:** the giver sends 1,024 messages at most that the taker hasn't taken, about 8 MB. Portal
+  Contracts doesn't bound that by itself.
+- **Each `Have`,** up to 64 MiB of memory. The giver passes over those after that, and sends those files again.
 - **Which files came whole,** up to 100,000. It sends one again that it has forgotten.
-- **Each folder yet to go into,** up to 64 MiB of names. Past that, the answer ends with `TooMany`.
-
-## What the taker has of each file
-
-```mermaid
-flowchart TB
-    classDef rest stroke-width:4px
-    waiting([Waiting]):::rest
-    under([Under way]):::rest
-    saved([Saved]):::rest
-    missing([Missing]):::rest
-
-    file[File] --> waiting
-    waiting -- "Opened" --> under
-    waiting -- "Had, or Same" --> saved
-    waiting -- "Unopened" --> missing
-    under -- "Whole, and it has its name" --> saved
-    under -- "Broken" --> missing
-```
-
-- **A file that is Under way is one [`Saving`](saving.md),** with all that can become of it there.
-- **A file that is `Same`** is made here from the one that was saved. An address that comes twice, from two starts, is one file here.
-- **A file that was Saved from an earlier answer** starts as Saved, and only `Opened` with another etag changes that. If it comes again with the
-  same etag, because the giver had forgotten the `Have`, what comes is dropped.
-- **The application is told of the rest too:** each `Absent`, `Unread` and `Other`, each folder that was `Cut`, and each that a link leads to.
-- **However the ask ends before `Done`,** a file that is Waiting or Under way stays so, and isn't Missing. That is so if the session ended,
-  the application stopped it, a limit was reached, or this computer's disk is full.
-
-To go on, the application asks for the same again, and the library adds a `Have` for each file of which something came: all of one that is
-Saved, and as far as it got of one that is Under way or `Broken`. The application chooses:
-
-- **when** to go on
-- **whether to get again** a file that has gaps, or that was altered as it was read. The library then leaves out the `Have`
-  of each name that it knows for that file.
-- **what to do after `TooMany`.** To ask for the same again ends in the same place, so it asks for more entries, or for one of the folders at a
-  time. After `TooLong`, the same ask goes on from there. If that brought nothing new, it does the same.
-
-A file whose etag is another by then comes whole. If the older one is Saved, it stays, and the new one is saved beside it. If it was only
-partly here, that part is deleted.
+- **The starts, and the folders that it is yet to go into,** up to 64 MiB. Past that, the answer is `TooMany`.
+- **The large files that wait,** up to 64 MiB. One that there is no room for is sent with the small ones.
