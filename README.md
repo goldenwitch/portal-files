@@ -6,19 +6,11 @@ that connect two computers for their own reasons, such as one that rescues a com
 
 ## What it does
 
-- **[Look through a folder](docs/look-through-a-folder.md)** that the other computer offers, and nothing outside it.
-- **[Get a file](docs/get-a-file.md)** from it and save it, go on with one that was cut off, and be told of the parts
-  that couldn't be read.
+- **[Look through a folder](docs/look-through-a-folder.md)** that the other computer offers.
+- **[Get a file](docs/get-a-file.md)** from that folder and save it, go on with one that was cut off, and learn which
+  parts of it couldn't be read.
 
-A folder is offered from Linux 5.6 or later, and its files are saved on Linux or Windows.
-
-## What it does not do
-
-- It doesn't get a whole folder in one call.
-- It doesn't put files on the other computer, or change or delete any there.
-- It doesn't offer a folder from Windows.
-- It doesn't connect the two computers. The application does, [with Portal
-  Contracts](https://github.com/goldenwitch/portal-contracts/blob/main/docs/quick-start.md).
+The computer that offers a folder runs Linux 5.6 or later. The one that gets files from it runs Linux or Windows.
 
 ## Try it
 
