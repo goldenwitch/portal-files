@@ -25,6 +25,7 @@ async fn a_list_and_a_file_come_over_a_portal_and_go_on_after_the_connection_was
     }
     let mut settings = settings(2);
     settings.extensions = contracts_portal::extensions(&contract::contract());
+    settings.session = contracts_portal::session(&contract::contract(), settings.session);
     let community = Community::in_memory(settings).expect("a community");
     let (one, other) = (community.portal(), community.portal());
     let (one, other) = tokio::join!(
