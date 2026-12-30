@@ -46,7 +46,7 @@ For a file that was listed, the address is the folder's joined with the entry's 
 
 - **Until all of it has come, the file has a name such as `beach.jpg.5f0c3a9e71d2b846.part`,** which no other file gets.
   `Saving::part` says where it is. Once all of it is on the disk, it gets its name. It has the time that the giver says
-  it was last changed.
+  it was last changed, and not the permissions that it has there.
 - **Nothing in the folder is written over.** Where something is called `beach.jpg` already, the new file is `beach
   (2).jpg`. `renamed` says so, and `path` is where it is.
 - **A name that Windows can't have is written with `%` codes there:** `notes: today?` becomes `notes%3A today%3F`. That
@@ -96,10 +96,10 @@ async fn go_on<S: Session>(
   `.part` file, and the next `save` tries again.
 - **If all of it had come as the application stopped it,** the file gets its name all the same. `Saving::saved` says where
   it is, once, without asking the giver, and so does the next `save`.
-
-[How a file is saved](../design/saving.md) has charts of all that can come of it.
 - **What came stays on the disk** in the `.part` file when a `Saving` is dropped, and a new one doesn't take it up.
   `discard` deletes it.
+
+[How a file is saved](../design/saving.md) has charts of all that can come of it.
 
 ## Go on after the application has restarted
 

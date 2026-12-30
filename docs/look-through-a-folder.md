@@ -82,8 +82,8 @@ fn opened(shown: &Address, entry: &Entry) -> Address {
 ```
 
 - **`page` gives as many entries as the application asks for,** at most, and says whether there is another page. The
-  application keeps the `Listing` to get that one, and drops it when the person has seen enough. The giver reads no more
-  than a few hundred entries ahead.
+  application keeps the `Listing` to get that one, and drops it when the person has seen enough. The giver sends
+  about a thousand entries ahead at most.
 - **`whole` gives all of them at once,** or `TooMany` if there are more than the application says that it takes. One
   that sorts the entries, or goes through all the folders in a folder, uses this.
 - **Every call has a most,** because a folder can have more entries than the application has room for, and a giver can
