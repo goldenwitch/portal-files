@@ -56,7 +56,8 @@ flowchart TB
 - **"The disk lost it"** is when the system says that it didn't keep what was written. It says so once, so the library deletes the
   `.part` file there and then: to ask again would seem to go well. It is the same if someone else deleted the `.part` file by
   the time it is to have its name.
-- **"Not yet"** is when the file can't have its name for any other reason, such as a folder that is gone. All of the file is in the `.part`
+- **"Not yet"** is when the file can't have its name for any other reason, such as a folder that the application may
+  no longer write to. All of the file is in the `.part`
   file, and the next `save` asks for the empty rest, and tries again.
 - **A gap** that the giver couldn't read is counted as it comes, with no step.
 - **To start over,** `save` is given the whole file though some has come. It discards what there is, and goes on from Nothing.
