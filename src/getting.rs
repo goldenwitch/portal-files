@@ -111,6 +111,8 @@ impl<S: Session> Getting<S> {
                 match want {
                     Want::Rest { etag, .. } if etag != getting.etag => return Err(NotGot::Changed),
                     Want::Rest { from, .. } if from == getting.at => {}
+                    // The giver can't tell whether it is the same.
+                    Want::Rest { .. } if getting.at == 0 => return Err(NotGot::Changed),
                     Want::Whole | Want::Unless(_) if getting.at == 0 => {}
                     _ => return Err(NotGot::Fault),
                 }
@@ -121,7 +123,7 @@ impl<S: Session> Getting<S> {
                 getting.etag = Etag(brief.etag);
                 match want {
                     Want::Rest { etag, .. } if etag != getting.etag => return Err(NotGot::Changed),
-                    Want::Rest { from: 1.., .. } => return Err(NotGot::Fault),
+                    Want::Rest { from: 1.., .. } => return Err(NotGot::Changed),
                     _ => getting.brief = Some((brief.data, brief.altered)),
                 }
             }

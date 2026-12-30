@@ -90,15 +90,19 @@ flowchart TB
     data -- "the disk stops, or<br/>it is moved away" --> broken([Broken])
 ```
 
-- **`Same`** says as which entry it came, by another name or from another start. One that was `Had` counts too.
+- **`Same`** says as which entry it came, by another name or from another start. One that was `Had` counts too, and one
+  that had a `Gap` doesn't.
 - **`Brief`** has all of a file in one message.
 - **`Opened`** says from which byte it comes: from where a `Have` with this etag says, and otherwise from 0. It says
   again how long the file is and when it was changed, which can differ from what `File` said. Where `sized` is false,
   the giver can't tell how long it is.
 - **`Gap`** is this many bytes that can't be read.
-- **`altered`,** in `Brief` and `Whole`, says that the file was changed since it was opened, so that what came can be
-  some of the old and some of the new.
-- **`Unopened`** and **`Broken`** say why, or that it is `gone`. The giver goes on to the next file.
+- **`altered`,** in `Brief` and `Whole`, says that the file has another length or time than when it was opened, so that
+  what came can be some of the old and some of the new. A change that puts both back isn't told.
+- **A file that says that it is empty,** as the kernel's own do, is read to see whether that is so. If it isn't, no
+  `Have` counts for it, since its etag doesn't change with what is in it.
+- **`Unopened`** and **`Broken`** say why, or that it is `gone`. Where the giver can't tell whether it is there still,
+  it isn't said to be gone. The giver goes on to the next file.
 
 ## The end
 
@@ -110,8 +114,9 @@ flowchart TB
 The taker stops an answer by cancelling it. What came before any of these is good.
 
 To go on, it asks for the same again, with a `Have` for each file of which something came. That gets past `TooLong`, and
-past an answer that was cut off. It doesn't get past `TooMany`, for which the taker asks for more entries, or for one of
-the folders at a time.
+past an answer that was cut off, as long as the giver can remember each `Have`. A folder of more than about 300,000
+files is best asked for in parts. It doesn't get past `TooMany`, for which the taker asks for more entries, or for one
+of the folders at a time.
 
 ## What comes first
 
@@ -134,7 +139,7 @@ better one can take its place.
 
 - **What is on its way:** the giver sends 1,024 messages at most that the taker hasn't taken, about 8 MB. Portal
   Contracts doesn't bound that by itself.
-- **Each `Have`,** up to 64 MiB. The giver passes over those after that, and sends those files again.
+- **Each `Have`,** up to 64 MiB of memory. The giver passes over those after that, and sends those files again.
 - **Which files came whole,** up to 100,000. It sends one again that it has forgotten.
-- **The starts, and the folders that it is yet to go into,** up to 64 MiB of addresses.
-- **The large files that wait,** up to 64 MiB of addresses. One that there is no room for is sent with the small ones.
+- **The starts, and the folders that it is yet to go into,** up to 64 MiB. Past that, the answer is `TooMany`.
+- **The large files that wait,** up to 64 MiB. One that there is no room for is sent with the small ones.

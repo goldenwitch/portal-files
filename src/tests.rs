@@ -30,7 +30,7 @@ impl Tree for Failing {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, address: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -57,8 +57,8 @@ struct Failed {
 }
 
 impl Entries for Failed {
-    fn still_there(&self) -> bool {
-        true
+    fn still_there(&self) -> Result<bool, String> {
+        Ok(true)
     }
 
     fn next(&mut self) -> Option<Result<Found, String>> {
@@ -248,7 +248,7 @@ impl Tree for Slow {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -269,8 +269,8 @@ impl Entries for Slowly {
         (self.0 <= 65).then_some(Ok(Found { name, link, is }))
     }
 
-    fn still_there(&self) -> bool {
-        true
+    fn still_there(&self) -> Result<bool, String> {
+        Ok(true)
     }
 }
 
@@ -293,7 +293,7 @@ impl Tree for Stuck {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -343,7 +343,7 @@ impl Tree for One {
     }
 
     fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
@@ -358,8 +358,8 @@ impl Entries for Once {
         self.0.take().map(Ok)
     }
 
-    fn still_there(&self) -> bool {
-        true
+    fn still_there(&self) -> Result<bool, String> {
+        Ok(true)
     }
 }
 

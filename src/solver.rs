@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::address::Address;
+use crate::address::{Address, BESIDE};
 
 /// How many entries are read at a time.
 const AT_ONCE: usize = 64;
@@ -45,7 +45,7 @@ pub(crate) struct Solver {
     large: VecDeque<(u64, Address)>,
     /// How many more entries of the folder that is listed come before what is in the files among them; none once it is listed.
     left: Option<usize>,
-    /// How many bytes more of addresses are remembered: of starts and folders, and of large files.
+    /// How many bytes more may be remembered: of starts and folders, and of large files.
     room: usize,
     room_for_large: usize,
 }
@@ -55,7 +55,7 @@ pub(crate) struct Solver {
 pub(crate) struct NoRoom;
 
 impl Solver {
-    /// One that remembers `room` bytes of addresses at most, and as many of large files.
+    /// One that remembers `room` bytes at most, and as many of large files.
     pub(crate) fn new(room: usize) -> Self {
         Self {
             starts: VecDeque::new(),
@@ -69,7 +69,7 @@ impl Solver {
     }
 
     pub(crate) fn start(&mut self, address: Option<Address>) -> Result<(), NoRoom> {
-        let size = address.as_ref().map_or(1, Address::size);
+        let size = address.as_ref().map_or(BESIDE, Address::size);
         self.room = self.room.checked_sub(size).ok_or(NoRoom)?;
         self.starts.push_back(address);
         Ok(())
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn small_files_come_after_the_entries_and_large_ones_last() {
-        let mut solver = Solver::new(1000);
+        let mut solver = Solver::new(10_000);
         solver.start(Some(at("a"))).expect("room");
         solver.start(None).expect("room");
         assert_eq!(solver.next(), Next::Look(Some(at("a"))));
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_thousand_entries_come_before_what_is_in_the_files_among_them() {
-        let mut solver = Solver::new(1000);
+        let mut solver = Solver::new(10_000);
         solver.folder(folder(1, "a")).expect("room");
         assert_eq!(solver.next(), Next::Enter(folder(1, "a")));
         for _ in 0..2 {
@@ -204,20 +204,24 @@ mod tests {
 
     #[test]
     fn what_it_remembers_is_bounded() {
-        let mut solver = Solver::new(5);
+        let one = at("a").size();
+        let mut solver = Solver::new(2 * one + BESIDE);
         solver.start(Some(at("a"))).expect("room");
         solver.start(None).expect("room");
         assert_eq!(solver.folder(folder(1, "bb")), Err(NoRoom));
         solver.folder(folder(1, "b")).expect("room");
         assert_eq!(solver.start(None), Err(NoRoom));
         // There is room again once it is gone into.
-        while solver.next() != Next::Enter(folder(1, "b")) {}
+        for _ in 0..2 {
+            assert!(matches!(solver.next(), Next::Look(_)));
+        }
+        assert_eq!(solver.next(), Next::Enter(folder(1, "b")));
         solver.listed(0, false);
         solver.folder(folder(2, "c")).expect("room");
         assert_eq!(solver.folder(folder(3, "d")), Err(NoRoom));
 
         // A large file that there is no room for comes with the small ones.
-        let mut solver = Solver::new(5);
+        let mut solver = Solver::new(2 * one + 1);
         for (entry, address) in [(1, "a"), (2, "bb"), (3, "c")] {
             solver.file(entry, at(address), u64::MAX);
         }

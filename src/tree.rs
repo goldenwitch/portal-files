@@ -24,8 +24,8 @@ pub(crate) trait Contents: Send {
     /// Reads into `into` from the byte numbered `at`, and gives how many were read: none at the end.
     fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String>;
 
-    /// Whether the file is still in the offer, as far as can be told: at the address that it was opened by, or deleted.
-    fn still_there(&self) -> bool;
+    /// Whether the file is still in the offer: at the address that it was opened by, or deleted. Or why that can't be told.
+    fn still_there(&self) -> Result<bool, String>;
 }
 
 /// What the system says of a file.
@@ -34,9 +34,8 @@ pub(crate) struct State {
     pub length: u64,
     /// Nanoseconds since 1970.
     pub changed: i64,
+    /// Another for each file, on whichever disk it is.
     pub etag: Vec<u8>,
-    /// The disk that it is on. Two files on one disk have different etags.
-    pub disk: u64,
 }
 
 /// What is in a folder, one after another.
@@ -45,16 +44,15 @@ pub(crate) trait Entries: Send {
     fn next(&mut self) -> Option<Result<Found, String>>;
 
     /// Whether the folder is still at the address that it was opened by. One that another program has moved may be
-    /// outside the offer now, so what was read of it since this last held is given to no one.
-    fn still_there(&self) -> bool;
+    /// outside the offer now, so what was read of it since this last held is given to no one. Or why that can't be told.
+    fn still_there(&self) -> Result<bool, String>;
 }
 
 /// Why a folder or a file could not be opened.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum NotOpened {
+    /// Nothing is there, or something else.
     Absent,
-    /// It is something else.
-    Other,
     Unreadable(String),
 }
 

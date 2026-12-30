@@ -13,7 +13,7 @@ use crate::files::{self, Ask, Have, Start, ask};
 use crate::giver::Asked;
 use crate::reading::{Read, Reader};
 use crate::solver::{Folder, Next, Solver};
-use crate::tree::{Entries, Found, Is, NotOpened, State, Tree};
+use crate::tree::{Entries, Found, Is, NotOpened, Tree};
 
 /// How many bytes of what the taker has are remembered, of the folders that are yet to be gone into, and of the large files.
 const REMEMBERED: usize = 64 << 20;
@@ -129,7 +129,8 @@ struct Walk {
     /// How many more of each may be sent.
     entries: u64,
     bytes: u64,
-    haves: HashMap<Address, Have>,
+    /// The etag of each file that the taker has, and how far.
+    haves: HashMap<Address, (Vec<u8>, u64)>,
     /// How many bytes more of these are remembered.
     room: usize,
     solver: Solver,
@@ -141,8 +142,8 @@ struct Walk {
     file: Option<(u64, Reader)>,
     /// What was read of that and isn't sent yet.
     data: VecDeque<u8>,
-    /// The files that came whole, by their disk and etag.
-    whole: HashMap<(u64, Vec<u8>), u64>,
+    /// The files that came whole, by their etags.
+    whole: HashMap<Vec<u8>, u64>,
     room_for_whole: usize,
 }
 
@@ -175,12 +176,11 @@ impl Walk {
     }
 
     fn have(&mut self, have: Have) {
-        let size = have.address.len() + have.etag.len() + size_of::<Have>();
-        if let Some(room) = self.room.checked_sub(size)
-            && let Some(address) = Address::read(have.address.clone())
+        if let Some(address) = Address::read(have.address)
+            && let Some(room) = self.room.checked_sub(address.size() + have.etag.len())
         {
             self.room = room;
-            self.haves.insert(address, have);
+            self.haves.insert(address, (have.etag, have.from));
         }
     }
 
@@ -225,7 +225,7 @@ impl Walk {
                 return;
             }
             Err(NotOpened::Unreadable(why)) => Some(why),
-            Err(NotOpened::Absent | NotOpened::Other) => None,
+            Err(NotOpened::Absent) => None,
         };
         self.solver.listed(0, false);
         self.ready.push_back(cut(folder.entry, why.as_deref()));
@@ -252,9 +252,14 @@ impl Walk {
             }
         }
         // Looked at after they were read, so that nothing that came to it since it was moved is given.
-        if !entries.still_there() {
+        let gone = match entries.still_there() {
+            Ok(true) => None,
+            Ok(false) => Some(cut(folder.entry, None)),
+            Err(why) => Some(cut(folder.entry, Some(&why))),
+        };
+        if gone.is_some() {
             read.clear();
-            ended = Some(cut(folder.entry, None));
+            ended = gone;
         }
         self.solver.listed(read.len(), ended.is_none());
         for found in read {
@@ -352,31 +357,37 @@ impl Walk {
             Err(not) => {
                 let why = match &not {
                     NotOpened::Unreadable(why) => Some(&**why),
-                    NotOpened::Absent | NotOpened::Other => None,
+                    NotOpened::Absent => None,
                 };
                 let (gone, reason) = reason(why);
                 return files::Unopened { file, gone, reason }.into();
             }
         };
         let have = self.haves.get(address);
-        let have = have.filter(|have| have.etag == state.etag);
-        let from = have.map_or(0, |have| have.from);
-        // The kernel's own files can say that they have no length.
-        let all = from == u64::MAX || (state.length > 0 && from >= state.length);
-        if all {
-            self.came(file, &state);
+        let have = have.filter(|(etag, _)| *etag == state.etag);
+        let from = have.map(|(_, from)| *from);
+        // The kernel's own files say that they are empty, and when they were changed can't be gone by.
+        let says_empty = state.length == 0;
+        if !says_empty {
+            if from.is_some_and(|from| from >= state.length) {
+                self.came(file, state.etag);
+                return files::Had { file }.into();
+            }
+            if let Some(first) = self.whole.get(&state.etag) {
+                let first = *first;
+                return files::Same { file, first }.into();
+            }
+        }
+        let start = from.filter(|_| !says_empty).unwrap_or(0);
+        let mut reader = Reader::new(opened, state, start);
+        if says_empty && reader.length() == Some(0) && from.is_some() {
             return files::Had { file }.into();
         }
-        if let Some(first) = self.whole.get(&(state.disk, state.etag.clone())) {
-            let first = *first;
-            return files::Same { file, first }.into();
-        }
-        let mut reader = Reader::new(opened, state, from);
         let most = usize::try_from(self.bytes).unwrap_or(DATA).min(DATA);
         if let Some((data, altered)) = reader.whole(most) {
             self.bytes = self.bytes.saturating_sub(data.len() as u64);
-            if !altered {
-                self.came(file, reader.state());
+            if !altered && reader.is_sure() {
+                self.came(file, reader.state().etag.clone());
             }
             let brief = files::Brief {
                 file,
@@ -394,15 +405,16 @@ impl Walk {
             length: length.unwrap_or(0),
             changed: state.changed.cast_unsigned(),
             etag: state.etag.clone(),
-            from,
+            from: start,
         };
         self.file = Some((file, reader));
         opened.into()
     }
 
-    fn came(&mut self, file: u64, state: &State) {
+    /// Remembers a file that the taker has whole.
+    fn came(&mut self, file: u64, etag: Vec<u8>) {
         if self.whole.len() < self.room_for_whole {
-            self.whole.insert((state.disk, state.etag.clone()), file);
+            self.whole.insert(etag, file);
         }
     }
 
@@ -430,8 +442,8 @@ impl Walk {
             }
             Read::Gap(length) => files::Gap { length }.into(),
             Read::Whole(altered) => {
-                if !altered {
-                    self.came(file, reader.state());
+                if !altered && reader.is_sure() {
+                    self.came(file, reader.state().etag.clone());
                 }
                 return Some(files::Whole { altered }.into());
             }
@@ -472,7 +484,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::tree::Contents;
+    use crate::tree::{Contents, State};
 
     /// What is at each address, and what is in it if it is a file. A link has the address that it leads to.
     #[derive(Clone, Default)]
@@ -523,7 +535,6 @@ mod tests {
             length: length as u64,
             changed: 0,
             etag: format!("{number}:{length}:{time}").into_bytes(),
-            disk: 0,
         }
     }
 
@@ -581,8 +592,11 @@ mod tests {
             Some(Ok(found))
         }
 
-        fn still_there(&self) -> bool {
-            !self.1.ends_with("moved")
+        fn still_there(&self) -> Result<bool, String> {
+            if self.1.ends_with("unsure") {
+                return Err("too many open files".into());
+            }
+            Ok(!self.1.ends_with("moved"))
         }
     }
 
@@ -614,8 +628,8 @@ mod tests {
             Ok(read)
         }
 
-        fn still_there(&self) -> bool {
-            true
+        fn still_there(&self) -> Result<bool, String> {
+            Ok(true)
         }
     }
 
@@ -891,11 +905,15 @@ mod tests {
             ("cut/c", file("c")),
             ("moved", Folder),
             ("moved/secret", file("secret")),
+            ("unsure", Folder),
+            ("unsure/secret", file("secret")),
         ]);
-        let all = asked(&tree, 9, true, &["cut", "moved", ""]);
-        let cut = ["file 7 in 1: a", "cut 1: false a bad sector", "7 is 6"];
+        let all = asked(&tree, 9, true, &["cut", "moved", "unsure"]);
+        let cut = ["file 4 in 1: a", "cut 1: false a bad sector", "4 from 0: a"];
         assert_eq!(all[all.len() - 4..all.len() - 1], cut);
         assert!(all.contains(&"cut 2: true ".to_owned()));
+        // What can't be told isn't said to be gone.
+        assert!(all.contains(&"cut 3: false too many open files".to_owned()));
         assert!(!all.iter().any(|said| said.contains("secret")), "{all:?}");
     }
 
@@ -925,11 +943,9 @@ mod tests {
         // It is known by its address and its etag.
         let elsewhere = told(&[("b", "a:6:0", 6)], &["a"]);
         assert_eq!(elsewhere[1], "1 from 0: abcdef");
+        // Nothing is all of an empty file.
         let none = |from| told(&[("none", "none:0:0", from)], &["none"])[1].clone();
-        assert_eq!(
-            (none(0), none(u64::MAX)),
-            ("1 from 0: ".into(), "had 1".into())
-        );
+        assert_eq!((none(0), none(u64::MAX)), ("had 1".into(), "had 1".into()));
         // One that the taker has is one that it needn't get by another name, though it has some of that.
         let both = ["h/a", "h/b"];
         let had = told(&[("h/a", "h:4:0", 4), ("h/b", "h:4:0", 1)], &both);
@@ -950,12 +966,7 @@ mod tests {
 
     #[test]
     fn a_file_comes_in_one_message_if_it_fits() {
-        for (length, from, brief) in [
-            (0, 0, true),
-            (8192, 0, true),
-            (8193, 0, false),
-            (8192, 1, false),
-        ] {
+        for (length, from, brief) in [(8192, 0, true), (8193, 0, false), (8192, 1, false)] {
             let tree = made(&[("a", File(vec![b'a'; length], 0))]);
             let etag = format!("a:{length}:0");
             let haves = [("a", &*etag, from)];
@@ -1013,27 +1024,47 @@ mod tests {
             ("folder", Folder),
             ("other", Folder),
         ]);
-        let one = size_of::<Have>() + "a".len() + "a:1:0".len();
+        let address = Address::read("a".into()).unwrap().size();
+        let one = address + "a:1:0".len();
         let haves = [("a", "a:1:0", 1), ("b", "b:1:0", 1)];
         for (room, last) in [(2 * one, "had 2"), (2 * one - 1, "2 from 0: b")] {
-            let all = told(&answer(
-                &tree,
-                walk(&ask(0, true), &["a", "b"], &haves, room),
-            ));
-            assert_eq!(all[2..], ["had 1", last, "done"]);
+            let starts = ["a", "b"];
+            let mut walk = walk(&ask(0, true), &starts, &[], REMEMBERED);
+            walk.room = room;
+            for (address, etag, from) in haves {
+                let (address, etag) = (address.into(), etag.into());
+                walk.have(Have {
+                    address,
+                    etag,
+                    from,
+                });
+            }
+            assert_eq!(told(&answer(&tree, walk))[2..], ["had 1", last, "done"]);
         }
-        // A start takes a byte more than its address, and so does a folder to go into.
         for (room, starts, last) in [
-            (4, &["a", "b"][..], "done"),
-            (3, &["a", "b"], "too many"),
-            // It has room again once it goes into the first.
-            (1 + 1 + 7 + 6, &[""], "done"),
-            (1 + 1 + 7 + 5, &[""], "done"),
-            (1 + 7 + 5, &[""], "too many"),
+            (2 * address, &["a", "b"][..], "done"),
+            (2 * address - 1, &["a", "b"], "too many"),
         ] {
             let all = told(&answer(&tree, walk(&ask(9, false), starts, &[], room)));
             assert_eq!(all.last().unwrap(), last, "{room} {starts:?}");
         }
+    }
+
+    #[test]
+    fn a_file_with_gaps_comes_again_by_another_name() {
+        let gappy = || Breaking(b"0123456789".into(), 4);
+        let tree = made(&[("h/a", gappy()), ("h/b", gappy())]);
+        let walk = walk(&ask(0, true), &["h/a", "h/b"], &[], REMEMBERED);
+        let all = answer(&tree, walk);
+        let gaps = all.iter().filter_map(|said| match said {
+            Said::Reading(ask::Reading::Gap(it)) => Some(it.length),
+            _ => None,
+        });
+        assert_eq!(gaps.collect::<Vec<_>>(), [6, 6]);
+        assert_eq!(
+            told(&all)[2..],
+            ["1 from 0: 0123", "2 from 0: 0123", "done"]
+        );
     }
 
     #[test]
@@ -1083,7 +1114,7 @@ mod tests {
             Some(ask::Answering::Unopened(_)) => "unopened",
             Some(ask::Answering::Listed(_)) => "listed",
             Some(ask::Answering::Done) => "done",
-            _ => "something else",
+            said => panic!("{said:?}"),
         };
         let mut came: Vec<(&str, usize)> = Vec::new();
         while came.last().is_none_or(|last| last.0 != "done") {

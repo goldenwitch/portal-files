@@ -31,6 +31,8 @@ pub(super) struct Disk {
     /// The time it says that it was changed.
     pub time: i64,
     pub there: bool,
+    /// Whether it can't be told if it is there.
+    pub unsure: bool,
     /// Another program moves it as it is read past here.
     pub there_until: Option<u64>,
     /// How many reads have failed.
@@ -63,6 +65,7 @@ pub(super) fn disk(data: Vec<u8>) -> Disk {
         bad: Vec::new(),
         time: 1_000_000_000,
         there: true,
+        unsure: false,
         there_until: None,
         failed: 0,
         most: usize::MAX,
@@ -80,15 +83,15 @@ impl Tree for Made {
     fn look(&self, address: &Address) -> (bool, Is) {
         let is = match self.read(address) {
             Ok(file) => file.state().map_or_else(Is::Unread, Is::File),
+            Err(NotOpened::Absent) if *address == at("b") => Is::Folder,
             Err(NotOpened::Absent) => Is::Astray,
-            Err(NotOpened::Other) => Is::Folder,
             Err(NotOpened::Unreadable(why)) => Is::Unread(why),
         };
         (false, is)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
-        Err(NotOpened::Other)
+        Err(NotOpened::Absent)
     }
 
     fn read(&self, address: &Address) -> Result<Box<dyn Contents>, NotOpened> {
@@ -99,8 +102,6 @@ impl Tree for Made {
                 read: self.read.clone(),
                 used: AtomicU64::new(0),
             }))
-        } else if *address == at("b") {
-            Err(NotOpened::Other)
         } else if *address == at("bad") {
             Err(NotOpened::Unreadable("a bad\u{1b}sector".into()))
         } else {
@@ -118,7 +119,6 @@ impl Contents for Made {
             length,
             changed: disk.time,
             etag: etag.concat(),
-            disk: 0,
         })
     }
 
@@ -126,7 +126,8 @@ impl Contents for Made {
         self.use_it();
         let mut disk = self.disk.lock().unwrap();
         let end = (disk.data.len() as u64).min(at.saturating_add(into.len() as u64));
-        if disk.bad.iter().any(|bad| at < bad.end && end > bad.start) {
+        // A failing disk can fail to say that there is no more.
+        if into.is_empty() || disk.bad.iter().any(|bad| at < bad.end && end > bad.start) {
             disk.failed += 1;
             return Err("a bad\u{1b}sector".to_owned());
         }
@@ -147,9 +148,13 @@ impl Contents for Made {
         Ok(read)
     }
 
-    fn still_there(&self) -> bool {
+    fn still_there(&self) -> Result<bool, String> {
         self.use_it();
-        self.disk.lock().unwrap().there
+        let disk = self.disk.lock().unwrap();
+        match disk.unsure {
+            true => Err("too many open files".to_owned()),
+            false => Ok(disk.there),
+        }
     }
 }
 
@@ -388,6 +393,10 @@ async fn a_file_that_changes_as_it_is_read_says_so() {
     let (came, ended, _) = change(|it| it.there = false).await;
     assert_eq!(ended, Err(NotGot::Absent));
     assert!(came < 10_000_000, "{came} came");
+    // What can't be told isn't said to be gone.
+    let (_, ended, _) = change(|it| it.unsure = true).await;
+    let why = NotGot::Unreadable("too many open files".to_owned());
+    assert_eq!(ended, Err(why));
 }
 
 #[tokio::test(start_paused = true)]
@@ -429,15 +438,20 @@ async fn the_rest_or_only_what_is_new_can_be_asked_for() {
     let new = it.get(Want::Unless(etag), NO_LIMIT).await.expect("got");
     assert_eq!(new.length(), Some(100_000));
 
-    // One whose length isn't known, from past where any file ends.
-    let mut unsized_ = disk(bytes(100_000));
-    unsized_.says = Some(0);
-    let it = setting(unsized_).await;
-    let whole = it.get(Want::Whole, NO_LIMIT).await.expect("got");
-    let etag = whole.etag().clone();
-    let from = 70_000;
-    let mut getting = it.get(Want::Rest { etag, from }, NO_LIMIT).await.unwrap();
-    assert_eq!(all(&mut getting).await.0, bytes(100_000)[70_000..]);
+    // One of the kernel's own says that it is empty, whatever is in it, and that it hasn't changed.
+    for (length, unless) in [(100_000, None), (10, None), (0, Some(NotGot::Same))] {
+        let mut own = disk(bytes(length));
+        own.says = Some(0);
+        let it = setting(own).await;
+        let whole = it.get(Want::Whole, NO_LIMIT).await.expect("got");
+        let etag = whole.etag().clone();
+        let again = it.get(Want::Unless(etag.clone()), NO_LIMIT).await;
+        assert_eq!(again.err(), unless, "{length}");
+        let from = length / 2;
+        let rest = it.get(Want::Rest { etag, from }, NO_LIMIT).await;
+        let changed = (length > 0).then_some(NotGot::Changed);
+        assert_eq!(rest.err(), changed, "{length}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -617,11 +631,16 @@ async fn a_giver_that_answers_something_else_is_not_believed() {
     let had_another: Answering = || files::Had { file: 2 }.into();
     let brief: Answering = || all_of(1, false);
     let brief_another: Answering = || all_of(2, false);
-    let cases: [(Vec<Answering>, Want, Result<u64, NotGot>); 20] = [
+    let cases: [(Vec<Answering>, Want, Result<u64, NotGot>); 21] = [
         (vec![one, from_5], rest(b"", 5), Ok(5)),
         (vec![one, from_5], rest(b"", 6), Err(NotGot::Fault)),
         (vec![one, from_5], rest(b"x", 5), Err(NotGot::Changed)),
         (vec![one, from_5], whole.clone(), Err(NotGot::Fault)),
+        (
+            vec![one, || opened(1, Some(20), 0)],
+            rest(b"", 5),
+            Err(NotGot::Changed),
+        ),
         (
             vec![one, from_5],
             Want::Unless(etag(b"x")),
@@ -641,7 +660,7 @@ async fn a_giver_that_answers_something_else_is_not_believed() {
         (vec![one, brief], whole.clone(), Ok(0)),
         (vec![one, brief], Want::Unless(etag(b"x")), Ok(0)),
         (vec![one, brief], rest(b"", 0), Ok(0)),
-        (vec![one, brief], rest(b"", 1), Err(NotGot::Fault)),
+        (vec![one, brief], rest(b"", 1), Err(NotGot::Changed)),
         (vec![one, brief], rest(b"x", 0), Err(NotGot::Changed)),
         (vec![one, brief], rest(b"x", 1), Err(NotGot::Changed)),
         (vec![one, brief_another], whole.clone(), Err(NotGot::Fault)),

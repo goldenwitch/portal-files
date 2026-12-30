@@ -64,6 +64,9 @@ pub(crate) fn shown(text: &str) -> String {
     text.chars().map(keep).collect()
 }
 
+/// What it takes to remember an address beside its bytes.
+pub(crate) const BESIDE: usize = 128;
+
 /// Where something is in an offer: the names from the offer down to it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Address(Vec<u8>);
@@ -101,9 +104,9 @@ impl Address {
         (self.0.len() <= ADDRESS).then(|| self.0.clone())
     }
 
-    /// How many bytes it takes, one of its own included.
+    /// How many bytes of memory it takes to remember one, at most, with what is remembered beside it.
     pub(crate) fn size(&self) -> usize {
-        self.0.len() + 1
+        self.0.len() + BESIDE
     }
 
     #[cfg(target_os = "linux")]
