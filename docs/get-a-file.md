@@ -91,8 +91,9 @@ async fn go_on<S: Session>(
   file with a new `Saving`.
 - **If this computer's disk didn't keep what was written,** as the system says at the end, the library deletes it, and the
   `Saving` starts over.
-- **If the file can't be given its name,** as when its folder was deleted, `save` fails with `Here`. All of it is still in the
-  `.part` file, and the next `save` tries again.
+- **If the file can't be given its name,** as when the application may no longer write to the folder, `save` fails with
+  `Here`. All of the file is still in the `.part` file, and the next `save` tries again. The `.part` file is in that same
+  folder: if the folder was deleted, the `.part` file is gone too, and the `Saving` starts over.
 - **If all of it had come as the application stopped it,** the file gets its name all the same. `Saving::saved` says where
   it is, once, without asking the giver, and so does the next `save`.
 - **What came stays on the disk** in the `.part` file when a `Saving` is dropped, and a new one doesn't take it up.
