@@ -1,18 +1,26 @@
 <!-- SPDX-License-Identifier: BUSL-1.1 -->
 # Get a file
 
-A person gets a file from another computer, and saves it on their own. This says how an application gives them that, and
-what the library does on each computer. It goes on from [looking through a folder](look-through-a-folder.md), which says
-how to set up, how a folder is offered, and how the person comes to choose a file in it. [The
-vocabulary](../design/vocabulary.md) defines the words.
+An application gets a file from a folder that another computer offers, and saves it on this one. A file that was cut off
+can be gone on with, after a restart too.
 
-The giver's application does nothing for this: a folder that is offered can be listed, and its files can be got.
+Start with [Look through a folder](look-through-a-folder.md), which gives you a `Taker`, the offer's `Description`, and
+the `Entry` of the file that the person chose. All the code here runs on the taker. The giver's application only keeps
+the folder offered.
 
 ## Save it
 
+1. Make the file's address, from the address of the folder that was listed: `folder.join(&entry.name)`.
+2. Make a `Saving`, from the folder to save in and the name to save by: `Saving::new("/home/ana/Downloads",
+   entry.name.clone())`.
+3. Ask for the file with `Taker::get`. `Saving::want` says which part to ask for: at first, the whole file.
+4. Give the `Getting` that comes back to `Saving::save`.
+
+This does the last two. It also goes on with a file that [was cut off](#go-on-with-one-that-was-cut-off):
+
 ```rust
 use contracts_behaviors::Session;
-use portal_files::{Address, Description, NotSaved, Saved, Saving, Taker};
+use portal_files::{Address, Description, NotGot, NotSaved, Saved, Saving, Taker, Want};
 
 /// The most bytes that this application saves of one file.
 const MOST: u64 = 1 << 40;
@@ -23,88 +31,105 @@ async fn save<S: Session>(
     address: &Address,
     saving: &mut Saving,
 ) -> Result<Saved, NotSaved> {
-    let getting = taker.get(offer, address, saving.want(), MOST).await;
+    // An earlier save can have finished as it was stopped.
+    if let Some(saved) = saving.saved().await? {
+        return Ok(saved);
+    }
+    let mut getting = taker.get(offer, address, saving.want(), MOST).await;
+    if matches!(getting, Err(NotGot::Changed)) {
+        // The file is another now, so this starts over.
+        getting = taker.get(offer, address, Want::Whole, MOST).await;
+    }
     let getting = getting.map_err(NotSaved::NotGot)?;
     let length = getting.length();
-    let saved = saving.save(getting, |far| match length {
+    let far = |far| match length {
         Some(length) => println!("{far} bytes of {length}"),
         None => println!("{far} bytes"),
-    });
-    let saved = saved.await?;
+    };
+    saving.save(getting, far).await
+}
+
+/// Tells the person what is wrong with the file.
+fn report(saved: &Saved) {
     for gap in &saved.gaps {
         println!("{} bytes at {} couldn't be read", gap.length, gap.at);
     }
     if saved.changed {
         println!("the file was being changed: get it again");
     }
-    Ok(saved)
 }
 ```
 
-For a file that was listed, the address is the folder's joined with the entry's name, and the application makes the
-`Saving` from the folder on this computer and that name: `Saving::new("/home/ana/Downloads", entry.name.clone())`.
+- **To stop,** drop the future of `Saving::save`, as `tokio::select!` does with the branches that lose.
+- **`MOST` limits the whole file,** also when only the rest of it is asked for. The giver can't tell the length of some
+  files, such as long ones in `/proc`. `length` is `None` for these, and one that goes on past `MOST` ends there, as
+  `TooLong`.
 
-- **Until all of it has come, the file has a name such as `beach.jpg.5f0c3a9e71d2b846.part`,** which no other file gets.
-  `Saving::part` says where it is. Once all of it is on the disk, it gets its name. The saved file has the original's time of last change. The original's permissions aren't copied.
-- **Nothing in the folder is written over.** Where something is called `beach.jpg` already, the new file is `beach
-  (2).jpg`. `renamed` says so, and `path` is where it is.
-- **A name that Windows can't have is written with `%` codes there:** `notes: today?` becomes `notes%3A today%3F`. That
-  is `renamed` too, and so is a name that is cut because it is too long for this computer.
-- **What the giver can't read is zeros,** in its place, so the rest of the file is where it belongs. `gaps` says where,
-  and `Saving::gaps` does for one that was cut off. The giver passes over 4,096 bytes at a time. After 16 MiB in a row
-  that it can't read, it takes the disk to have stopped, and the file ends as `Unreadable`.
-- **The application says how much it takes at most.** That counts the whole file, also when only the rest is asked for.
-  A longer one isn't begun. One whose length the giver can't tell, such as some of the kernel's own, ends before it
-  would pass that. The error is `TooLong`.
-- **To stop, the application drops the future of `Saving::save`** before it is done, as `tokio::select!` does. The giver
-  stops sending.
+## What a `Saving` goes through
+
+```mermaid
+stateDiagram-v2
+    state "save is running" as running
+    [*] --> Nothing: new
+    Nothing --> running: save
+    running --> [*]: save returns Saved
+    running --> Coming: save fails, or is dropped
+    Coming --> running: save
+    running --> Saved: save is dropped as it finishes
+    Saved --> [*]: saved returns Saved
+    running --> Nothing: nothing of the file is left
+    Coming --> Nothing: discard, or the disk lost it
+```
+
+| At rest | On this computer's disk | What the application can do |
+| --- | --- | --- |
+| **Nothing** | nothing | Save the whole file. |
+| **Coming** | a file such as `beach.jpg.5f0c3a9e71d2b846.part`, in the folder to save in | [Go on](#go-on-with-one-that-was-cut-off), [keep](#go-on-after-a-restart) or `discard`. |
+| **Saved** | the whole file, by its name | Ask `Saving::saved` where it is. `saved` says so once. `discard` forgets the file and leaves it there. |
+
+- **After an error,** `Saving::part` tells the two states apart: the `.part` file's path in **Coming**, and `None` in
+  **Nothing**. In **Nothing**, someone deleted the `.part` file, or this computer's disk couldn't make it or lost it,
+  and the next `save` starts over.
+- **Drop the `Saving` once it has returned `Saved`.** Another `save` with it would get the file a second time.
+- **Drop a `Saving` before that only when you have kept or discarded it.** Dropping it leaves the `.part` file on the
+  disk, and a new `Saving` begins one of its own.
+- **`from_bytes`** makes a `Saving` in [the state that this computer's disk shows](#go-on-after-a-restart).
+
+[How a file is saved](../design/saving.md) has the steps inside each of these.
+
+## What the saved file is like
+
+| Of the original | In the saved file |
+| --- | --- |
+| Contents | The same, with zeros for each part that the giver couldn't read. `gaps` lists those parts. |
+| Time of last change | The same, as exactly as this computer's file system can store it. |
+| Permissions | Those that this computer gives to a new file. |
+| Name | The same, where it can be. `renamed` says when it is another, and `path` where the file is. |
+
+| When the name | Linux | Windows |
+| --- | --- | --- |
+| is taken in that folder | `beach (2).jpg` | `beach (2).jpg` |
+| isn't one that the system can have | every name is kept | `notes: today?` becomes `notes%3A today%3F` |
+| is too long | cut before the extension | cut before the extension |
+
+**On a failing disk,** the giver passes over what it can't read, 4,096 bytes at a time. After 16 MiB in a row, the file
+ends as `Unreadable`. The next `save` goes on after those, and doesn't try them again. To try the gaps again, get the
+file with a new `Saving`.
 
 ## Go on with one that was cut off
 
-An application keeps the `Saving` for as long as the person may still want the file. After a full disk, a lost session
-or a person who stopped it, the same `Saving` goes on. In a new session, that is with the description of the offer in
-that session:
+Keep the `Saving` for as long as the person may still want the file, and call the same `save` again after an error or a
+stop. In a new session, use that session's `Taker`. The giver's application offers the folder again there, and sends the
+new description.
 
-```rust
-use contracts_behaviors::Session;
-use portal_files::{Address, Description, NotGot, NotSaved, Saved, Saving, Taker, Want};
+`want` now asks for the rest, on condition that the file still has the etag that it had. If the etag is another, `get`
+fails with `Changed`. The `.part` file is deleted when you pass `Saving::save` a `Getting` of the whole file.
 
-async fn go_on<S: Session>(
-    taker: &Taker<S>,
-    offer: &Description,
-    address: &Address,
-    saving: &mut Saving,
-) -> Result<Saved, NotSaved> {
-    let mut getting = taker.get(offer, address, saving.want(), 1 << 40).await;
-    if matches!(getting, Err(NotGot::Changed)) {
-        // What there is can't be gone on with, so this starts over.
-        getting = taker.get(offer, address, Want::Whole, 1 << 40).await;
-    }
-    let getting = getting.map_err(NotSaved::NotGot)?;
-    saving.save(getting, |_| {}).await
-}
-```
+## Go on after a restart
 
-- **`want` asks for the rest, if the file still has the etag** that it had. If it hasn't, the giver says `Changed` and
-  sends nothing.
-- **What was passed over stays so.** Going on doesn't try the gaps again. To do that, the application gets the whole
-  file with a new `Saving`.
-- **If this computer's disk didn't keep what was written,** as the system says at the end, the library deletes it, and the
-  `Saving` starts over.
-- **If the file can't be given its name,** as when the application may no longer write to the folder, `save` fails with
-  `Here`. All of the file is still in the `.part` file, and the next `save` tries again. The `.part` file is in that same
-  folder: if the folder was deleted, the `.part` file is gone too, and the `Saving` starts over.
-- **If all of it had come as the application stopped it,** the file gets its name all the same. `Saving::saved` says where
-  it is, once, without asking the giver, and so does the next `save`.
-- **What came stays on the disk** in the `.part` file when a `Saving` is dropped, and a new one doesn't take it up.
-  `discard` deletes it.
-
-[How a file is saved](../design/saving.md) has charts of what can happen to a file that is being saved.
-
-## Go on after the application has restarted
-
-`Saving::keep` gives bytes to store, and `Saving::from_bytes` makes them a `Saving` again. The application chooses where
-they are stored, and how often. Here that is each minute, and as the person closes it:
+`Saving::keep` makes sure that the disk has what came, and returns bytes for the application to store.
+`Saving::from_bytes` makes them a `Saving` again. `keep` can't be called while `save` runs, so `save_and_keep` stops the
+save each minute, stores the bytes and goes on. It returns `None` if `closing` turns true before the file is saved:
 
 ```rust
 use std::fs::{self, File};
@@ -112,44 +137,38 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use contracts_behaviors::Session;
-use portal_files::{Address, Description, NotGot, NotSaved, Saved, Saving, Taker, Want};
+use portal_files::{NotSaved, Saved, Saving};
 use tokio::sync::watch;
 
-async fn save_and_keep<S: Session>(
-    taker: &Taker<S>,
-    offer: &Description,
-    address: &Address,
+/// `save` is the function above, as `async |saving| save(&taker, &offer, &address, saving).await`.
+async fn save_and_keep(
     saving: &mut Saving,
     stored: &Path,
     closing: &mut watch::Receiver<bool>,
+    mut save: impl AsyncFnMut(&mut Saving) -> Result<Saved, NotSaved>,
 ) -> Result<Option<Saved>, NotSaved> {
     loop {
-        // It can have been saved as it was stopped.
-        if let Some(saved) = saving.saved().await? {
-            fs::remove_file(stored)?;
-            return Ok(Some(saved));
-        }
-        let save = async {
-            let mut getting = taker.get(offer, address, saving.want(), 1 << 40).await;
-            if matches!(getting, Err(NotGot::Changed)) {
-                getting = taker.get(offer, address, Want::Whole, 1 << 40).await;
-            }
-            saving.save(getting.map_err(NotSaved::NotGot)?, |_| {}).await
-        };
         let closes = tokio::select! {
-            saved = save => {
+            saved = save(saving) => {
                 let saved = saved?;
-                // It isn't there if this took less than a minute.
+                // There are no bytes yet if this took less than a minute.
                 let _ = fs::remove_file(stored);
                 return Ok(Some(saved));
             }
             () = tokio::time::sleep(Duration::from_secs(60)) => false,
             _ = closing.wait_for(|closing| *closing) => true,
         };
-        store(stored, &saving.keep().await?)?;
+        let bytes = saving.keep().await?;
+        if saving.part().is_some() {
+            store(stored, &bytes)?;
+        }
         if closes {
-            return Ok(None);
+            // The save can have finished as it was stopped.
+            let saved = saving.saved().await?;
+            if saved.is_some() {
+                let _ = fs::remove_file(stored);
+            }
+            return Ok(saved);
         }
     }
 }
@@ -163,70 +182,67 @@ fn store(at: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(new, at)
 }
 
-/// What to go on with when the application has started again.
-async fn take_up(stored: &Path) -> io::Result<Saving> {
-    Saving::from_bytes(&fs::read(stored)?).await
+/// What to go on with when the application has started again, or none if the `.part` file isn't there.
+async fn take_up(stored: &Path) -> io::Result<Option<Saving>> {
+    let saving = Saving::from_bytes(&fs::read(stored)?).await?;
+    Ok(saving.part().is_some().then_some(saving))
 }
 ```
 
-- **A `Saving` can't be kept while it saves,** so the application stops it, as above, and asks for the rest.
-- **It goes on from where it was kept.** What came after that is got again. The library has the disk keep what came before
-  it gives the bytes, so that a power cut doesn't lose it.
-- **If `keep` fails because the disk didn't keep it,** the library deletes what had come, and the `Saving` starts over.
-- **Before the application deletes the bytes of a file that isn't wanted any more,** it calls `discard`, which deletes the
-  `.part` file.
-- **An application that is killed after the file was saved, and before it deleted the bytes,** gets it a second time, as
-  `beach (2).jpg`.
-- **The bytes are for the same computer,** and name the file and its folder. They don't say which offer or address it comes
-  from, so the application stores that with them.
+- **If `take_up` returns `None`,** the disk that had the `.part` file may not be plugged in. Ask the person before you
+  start over, and leave the stored bytes as they are until then.
+- **Store with the bytes where the file comes from:** which offer, and each name in its address, from `Name::as_bytes`.
+  The bytes say only where the file goes, and are for this computer.
+- **Store the bytes after an error too,** if the application may close before it goes on. `save_and_keep` returns the
+  error without doing so, and what came since the last `keep` is got again.
+- **Killed before the first `keep`,** the application leaves a `.part` file that nothing goes on with, and starts over.
+- **Call `discard` before you delete the bytes** of a file that isn't wanted any more. Only the bytes say where the
+  `.part` file is.
+- **A file can come twice:** if the application is killed after the file was saved, and before the bytes were deleted,
+  it gets the file again, as `beach (2).jpg`.
 
-What `from_bytes` finds:
-
-- **The `.part` file is gone, or shorter than it was:** the `Saving` starts over. `part` is none, and `want` asks for the
-  whole file. A disk that isn't plugged in can look like that too, so an application that finds `part` to be none can ask
-  the person before it goes on.
-- **The file had its name as it was kept:** `saved` says where it is, if it is there still. If it isn't, the `Saving`
-  starts over.
-- **Another `Saving` has the `.part` file,** as when the application was started twice: that is an error, of the kind
-  `WouldBlock`. Some file systems, such as some network disks, can't tell.
-- **The bytes are not from `keep`, or are cut, or are from a version of the library that this one can't read:** that is an
-  error of the kind `InvalidData`. The application makes a new `Saving`.
-- **The system can't open the `.part` file,** as when the person may not write to it: that is its own error, and the bytes
-  stay good for another try.
+| What `from_bytes` finds | What it returns |
+| --- | --- |
+| The `.part` file, with all that was kept | **Coming**, from the last `keep` on |
+| The file by its name, if it was **Saved** when it was kept | **Saved** |
+| Neither, or a file that is shorter than it was | **Nothing** |
+| A `.part` file that another `Saving` has, as when the application was started twice | An error of the kind `WouldBlock`. Some network disks can't tell. |
+| Bytes that are damaged, or from a version of the library that this one can't read | An error of the kind `InvalidData`. Make a new `Saving`. |
+| A `.part` file that the system can't open | The system's error. The bytes are good for another try. |
 
 ## Without saving it
 
-`Getting::next` gives the pieces themselves, for an application that shows a file or sends it on. Each is `Data`, or a
-`Gap` of some length. The giver reads no more than about eight megabytes ahead of what the application takes, so a slow
-application slows the giver, and neither has the whole file in memory.
+To show a file or send it on, call `Getting::next` until it returns `None`. Each `Piece` is `Data`, or a `Gap` that the
+giver couldn't read. The giver reads about eight megabytes ahead at most, and then waits for the application.
 
-`Want::Unless` asks for a file only if its etag is another than the one that the application has. If it isn't, the
-answer is `Same`.
+To get a file only if it has changed, ask with `Want::Unless` and the etag of what you have. If the etag is still the
+same, `get` fails with `Same`.
 
 ## If the file changes meanwhile
 
-- **Written to:** what comes can be some of the old and some of the new. `was_changed`, and `changed` in what is saved,
-  say so at the end, unless the file has the length and the time that it had.
-- **Deleted, or replaced by another file:** the old one comes to its end, whole.
-- **Moved or renamed:** it ends as `Absent`, since it may not be in the offered folder any more. So does one that was
-  deleted and has another name still, as when a program keeps the old file as a backup.
-
-## When it isn't got
-
-| | |
+| On the giver, the file is | What comes |
 | --- | --- |
-| `Unoffered` | The giver doesn't offer it any more, or never did in this session. |
-| `Absent` | Nothing is there, or only a link that can't be followed. Or the file was moved from there as it was read. |
-| `NotAFile` | It is a folder, or something else that has no contents, such as a device. |
-| `Unreadable` | The giver can't read it, or any more of it, and says why. |
-| `Same` | `Want::Unless` was asked for, and the file still has that etag. |
-| `Changed` | The rest was asked for, and the file has another etag now. |
-| `TooLong` | It has more bytes than the application said. |
-| `Lost` | The session ended. The application needs a new session, and a new description. |
-| `Fault` | The giver's library sent something that this one doesn't take, such as more than the length that it said. |
+| written to | Some of the old and some of the new. `changed` and `was_changed` say so at the end, unless the file has the length and the time that it had. |
+| deleted, or replaced by another file | The old file, whole |
+| moved or renamed | `Absent`, since the file may be outside the offered folder now |
+| deleted or replaced, and has another name still, such as a backup's | `Absent` |
 
-`save` fails with one of these in `NotGot`, with `Here` and the system's own error where this computer can't write the
-file, or with `NotTheRest` where the `Getting` that it was given doesn't go on from what the `Saving` has.
+## When it fails
 
-A connection that is lost for a while ends nothing: the file waits, and goes on coming when Portal has it back. Sixteen
-lists and gets go on at once in one session, and the next waits until one of those has ended or is dropped.
+| `NotGot` | What the application can do |
+| --- | --- |
+| `Changed` | Get the whole file, as `save` does. |
+| `Lost` | Go on in a new session, with the description from that session. |
+| `TooLong` | Ask the person, and go on with a higher limit. |
+| `Same` | Use what it has. |
+| Any other | Show the error to the person. It prints as the reason, in words. Once the cause is fixed, go on with the same `Saving`. |
+
+| `NotSaved` | What the application can do |
+| --- | --- |
+| `NotGot` | As above, for the reason inside. |
+| `Here` | Show the system's error to the person. Go on once there is room on this computer's disk, or the folder can be written to. |
+| `NotTheRest` | Ask with `Saving::want`: this `Getting` is of another file, or of another part. |
+
+A connection that drops for a while is no error: the file goes on coming when Portal has it back. A `get` that only
+waits may have no room: a session has [room for sixteen](look-through-a-folder.md#list-it) listings and gets that aren't
+dropped.
