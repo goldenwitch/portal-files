@@ -2,7 +2,7 @@
 # How a taker asks
 
 A taker says what it wants of an offer in one **ask**: where to start, how many levels down to go, whether to send what
-is in the files, and what it has already. The giver looks that up on its own disk, and answers in one stream. The taker
+is in the files, and what it has already. The giver looks that up in what it offers, and answers in one stream. The taker
 sends its whole ask before the giver answers, so no file waits for a request of its own.
 
 | To | Starts at | Levels down | Contents | Has |

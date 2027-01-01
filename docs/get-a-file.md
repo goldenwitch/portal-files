@@ -210,41 +210,6 @@ async fn take_up(stored: &Path) -> io::Result<Option<Saving>> {
 | Bytes that are damaged, or from a version of the library that this one can't read | An error of the kind `InvalidData`. Make a new `Saving`. |
 | A `.part` file that the system can't open | The system's error. The bytes are good for another try. |
 
-## Offer the contents of one file
-
-What a giver offers needn't be on its disk. An application offers the contents of one file, such as a download as it comes, by
-saying how to read them:
-
-```rust
-use std::io::Read;
-
-use portal_files::{Contents, Giver, NotRead, Offer, Source};
-
-/// Bytes that come once, in their order.
-struct Download(Box<dyn Read + Send>, u64);
-
-impl Contents for Download {
-    fn read_at(&mut self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
-        if at != self.1 {
-            return Err(NotRead::Ended("it has gone by".to_owned()));
-        }
-        let read = self.0.read(into).map_err(|why| NotRead::Ended(why.to_string()))?;
-        self.1 += read as u64;
-        Ok(read)
-    }
-}
-
-fn pass_on(giver: &Giver, download: Box<dyn Read + Send>, length: Option<u64>) -> Offer {
-    giver.offer(&Source::contents(Download(download, 0), length), "tool.zip")
-}
-```
-
-The taker gets it at `Address::offer()`, as it gets any other file. This works on Windows too.
-
-- **`NotRead::Ended` ends the get,** and the taker is told why. Contents that end before the `length` that was said do too.
-- **`NotRead::Here` leaves a gap,** and what comes after is read, as from a disk with a bad sector.
-- **A taker can go on from where it was cut off,** within the same offer, if `read_at` can read there.
-
 ## Without saving it
 
 To show a file or send it on, call `Getting::next` until it returns `None`. Each `Piece` is `Data`, or a `Gap` that the

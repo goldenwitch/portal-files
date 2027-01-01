@@ -14,3 +14,7 @@ struct LookThroughAFolder;
 #[doc = include_str!("../../docs/get-a-file.md")]
 #[cfg(doctest)]
 struct GetAFile;
+
+#[doc = include_str!("../../docs/pass-on-a-stream.md")]
+#[cfg(doctest)]
+struct PassOnAStream;

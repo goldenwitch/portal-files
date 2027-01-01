@@ -12,9 +12,8 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 
 use crate::address::{Address, Name};
-use crate::contents::NotRead;
 use crate::taker::{Entry, Etag, File, What, time};
-use crate::tree::{Entries, NotOpened, OpenFile, Tree};
+use crate::tree::{Entries, NotOpened, NotRead, OpenFile, Tree};
 
 /// How many times an open is tried again that the kernel gave up because something moved meanwhile.
 const TRIES: usize = 64;

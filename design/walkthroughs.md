@@ -7,7 +7,8 @@ it works](how-it-works.md) has the rules that they follow, and [the vocabulary](
 Unless a walkthrough says otherwise, the person uses the **taker's** computer, and the files are on the **giver's**. On
 both, the application is what the person sees, and the library is what it calls.
 
-- **Get:** [look through a folder](../docs/look-through-a-folder.md), [get a file](../docs/get-a-file.md), [get a folder](#get-a-folder)
+- **Get:** [look through a folder](../docs/look-through-a-folder.md), [get a file](../docs/get-a-file.md), [get a folder](#get-a-folder),
+  [pass on a stream](../docs/pass-on-a-stream.md)
 - **Put:** [put a new file](#put-a-new-file), [replace a file](#replace-a-file), [edit a file](#edit-a-file), [make a
   folder](#make-a-folder), [put a folder](#put-a-folder)
 - **Move:** [move or rename](#move-or-rename)

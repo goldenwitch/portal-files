@@ -8,7 +8,6 @@
 mod address;
 mod answer;
 mod answering;
-mod contents;
 mod description;
 mod getting;
 mod giver;
@@ -19,16 +18,14 @@ mod names;
 mod reading;
 mod saving;
 mod solver;
+mod stream;
 mod taker;
 #[cfg(test)]
 mod tests;
-// There is a folder to offer on Linux alone.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod tree;
 
 pub use address::{Address, Name, NotAName};
 pub use answer::TakerContext;
-pub use contents::{Contents, NotRead};
 pub use description::{Description, NotADescription};
 pub use getting::{Getting, NotGot, Piece, Want};
 pub use giver::{Giver, GiverBindings, Offer, Source};

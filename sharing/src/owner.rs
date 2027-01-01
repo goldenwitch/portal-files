@@ -49,7 +49,7 @@ impl<S: Session> Owner<S> {
         })
     }
 
-    /// Lets the guest use `folder`.
+    /// Lets the guest use `source`.
     pub fn share(&self, source: &Source, name: &str) {
         let offer = self.giver.offer(source, name);
         self.offers.lock().expect("unpoisoned").push(offer);

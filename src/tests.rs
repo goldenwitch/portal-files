@@ -8,9 +8,9 @@ use contracts_behaviors::testing::{idle, lose, sides_as, within};
 use contracts_behaviors::typed::stock;
 use contracts_portal::memory::Memory;
 
-mod contents;
 mod get;
 mod save;
+mod stream;
 
 use crate::files::{self, Ask, Start, ask};
 use crate::tree::{Entries, NotOpened, OpenFile, Tree};

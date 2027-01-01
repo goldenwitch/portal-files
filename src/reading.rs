@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! Gives a file's contents, past what can't be read of it.
 
-use crate::contents::NotRead;
 use crate::taker::File;
-use crate::tree::OpenFile;
+use crate::tree::{NotRead, OpenFile};
 
 /// The most bytes that are read at once.
 const PIECE: usize = 65536;
@@ -77,7 +76,7 @@ impl Reader {
     /// Reads a file's start, to tell how long one that ends within it is. The kernel's own files, such as those in
     /// `/proc` and `/sys`, say a wrong length.
     fn read_first(&mut self) {
-        let mut data = Vec::new();
+        let (mut data, mut fails) = (Vec::new(), false);
         while data.len() < PIECE {
             match self.read(PIECE - data.len(), data.len() as u64) {
                 Ok(more) => {
@@ -89,8 +88,8 @@ impl Reader {
                 }
                 // It is met again as the file is given, after what was read before it.
                 Err(_) => {
-                    self.first = (!data.is_empty()).then_some(data);
-                    return;
+                    fails = true;
+                    break;
                 }
             }
         }
@@ -98,7 +97,7 @@ impl Reader {
             // It goes on past where it was said to end.
             self.length = None;
         }
-        self.first = Some(data);
+        self.first = (!fails || !data.is_empty()).then_some(data);
     }
 
     /// All of a file that has `most` bytes at most, and whether it was changed since it was opened. None where it is longer, or

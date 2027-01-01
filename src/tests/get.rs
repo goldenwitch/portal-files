@@ -16,9 +16,9 @@ use contracts_portal::memory::Memory;
 use super::{joined, joined_with, says};
 use crate::files::{self, Data, File, Gap, Opened, ask};
 use crate::taker::{Etag, What, time};
-use crate::tree::{Entries, NotOpened, OpenFile, Tree};
+use crate::tree::{Entries, NotOpened, NotRead, OpenFile, Tree};
 use crate::{
-    Address, Description, Getting, Giver, Name, NotGot, NotRead, Offer, Piece, Source, Taker, Want,
+    Address, Description, Getting, Giver, Name, NotGot, Offer, Piece, Source, Taker, Want,
 };
 
 /// A file as a test sets it up, on a disk that can fail.

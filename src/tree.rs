@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
-//! What the giver needs of the system that an offered folder is on. Its calls block.
+//! What the giver needs of what is offered. Its calls block.
 
 use crate::address::Address;
-use crate::contents::NotRead;
 use crate::taker::{Entry, File, What};
 
-/// An offered folder. Every address in it, and every link, is followed as if the folder were the root of the
+/// What is offered, with all that is in it. In a folder, every address and every link is followed as if it were the root of the
 /// system's files, so nothing outside it is reached.
 pub(crate) trait Tree: Send + Sync + 'static {
     /// What is at `address`, and whether that is a link and this what it leads to.
@@ -46,4 +45,17 @@ pub(crate) enum NotOpened {
     /// Nothing is there, or something else.
     Absent,
     Unreadable(String),
+}
+
+/// Why nothing was read.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotRead {
+    /// What is there can't be read, and what comes after it can be, as on a disk with a bad sector.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "only a folder has them")
+    )]
+    Here(String),
+    /// No more of it comes, as of a download that broke off.
+    Ended(String),
 }

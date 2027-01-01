@@ -481,11 +481,10 @@ mod tests {
 
     use super::*;
     use crate::address::Name;
-    use crate::contents::NotRead;
     use crate::taker::{Entry, Etag, File as Is, time};
-    use crate::tree::OpenFile;
+    use crate::tree::{NotRead, OpenFile};
 
-    /// Put is at each address, and what is in it if it is a file. A link has the address that it leads to.
+    /// What is at each address, and what is in it if it is a file. A link has the address that it leads to.
     #[derive(Clone, Default)]
     struct Made(BTreeMap<&'static str, Put>);
 
@@ -912,7 +911,7 @@ mod tests {
         let cut = ["file 4 in 1: a", "cut 1: false a bad sector", "4 from 0: a"];
         assert_eq!(all[all.len() - 4..all.len() - 1], cut);
         assert!(all.contains(&"cut 2: true ".to_owned()));
-        // Put can't be told isn't said to be gone.
+        // What can't be told isn't said to be gone.
         assert!(all.contains(&"cut 3: false too many open files".to_owned()));
         assert!(!all.iter().any(|said| said.contains("secret")), "{all:?}");
     }
@@ -1138,7 +1137,7 @@ mod tests {
         assert_eq!(came, all);
     }
 
-    /// Put a taker has of each file: its etag, and what came.
+    /// What a taker has of each file: its etag, and what came.
     type Has = BTreeMap<String, (String, Vec<u8>)>;
 
     /// Takes the first `most` messages of an answer, and gives how many bytes came.

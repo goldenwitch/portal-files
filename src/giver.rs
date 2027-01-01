@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{Semaphore, watch};
 
 use crate::answering::{Asking, bind};
-use crate::contents::{Contents, One};
 use crate::description::{Description, Id};
 use crate::files;
+use crate::stream::Stream;
 use crate::tree::Tree;
 
 /// The giver's bindings for one session, which the application passes with its own.
@@ -19,7 +19,7 @@ pub type GiverBindings = files::giver::Bindings<Asking>;
 /// so a disk that doesn't answer would otherwise take up the application's threads.
 const READS: usize = 8;
 
-/// What is offered: a folder, or the contents of one file. The same one can be offered in several sessions.
+/// What is offered: a folder, which can be offered in several sessions at once, or a stream, which is got once.
 #[derive(Clone)]
 pub struct Source(pub(crate) Arc<dyn Tree>);
 
@@ -34,15 +34,19 @@ impl Source {
         Ok(Self(Arc::new(crate::linux::Root::open(path.as_ref())?)))
     }
 
-    /// The contents of one file, wherever they come from. The taker gets them at [`Address::offer`](crate::Address::offer). `length` is
-    /// in bytes, and none if it isn't known.
+    /// Bytes that come once, in their order, as the contents of one file: a download, say. The taker gets them at
+    /// [`Address::offer`](crate::Address::offer), once. `length` is in bytes, and none if it isn't known. A stream that has another length,
+    /// or fails, ends the get.
+    ///
+    /// A read of `from` can block, and one that has begun is waited for though the offer is dropped, also by the Tokio runtime as it
+    /// ends. So what gives the bytes has to end when they are no longer wanted.
     ///
     /// # Panics
     ///
     /// The system gives no random bytes.
     #[must_use]
-    pub fn contents(contents: impl Contents, length: Option<u64>) -> Self {
-        Self(Arc::new(One::new(contents, length)))
+    pub fn stream(from: impl std::io::Read + Send + 'static, length: Option<u64>) -> Self {
+        Self(Arc::new(Stream::new(from, length)))
     }
 }
 
@@ -67,8 +71,7 @@ impl Default for Asked {
 }
 
 impl Asked {
-    /// What `read` gives, from the offered folder, where to wait for it holds nothing else up; none once the
-    /// folder isn't offered.
+    /// What `read` gives, of what is offered, where to wait for it holds nothing else up; none once it isn't offered.
     pub(crate) async fn read<T: Send + 'static>(
         &self,
         read: impl FnOnce(&dyn Tree) -> T + Send + 'static,
@@ -93,7 +96,7 @@ impl Asked {
         }
     }
 
-    /// Whether the folder is still offered.
+    /// Whether it is still offered.
     pub(crate) fn is_offered(&self) -> bool {
         self.offered
             .as_ref()
