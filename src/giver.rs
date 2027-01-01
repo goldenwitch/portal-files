@@ -9,6 +9,7 @@ use tokio::sync::{Semaphore, watch};
 use crate::answering::{Asking, bind};
 use crate::description::{Description, Id};
 use crate::files;
+use crate::stream::Stream;
 use crate::tree::Tree;
 
 /// The giver's bindings for one session, which the application passes with its own.
@@ -18,25 +19,45 @@ pub type GiverBindings = files::giver::Bindings<Asking>;
 /// so a disk that doesn't answer would otherwise take up the application's threads.
 const READS: usize = 8;
 
-/// A folder on this computer, to offer. The same one can be offered in several sessions.
+/// What is offered: a folder, which can be offered in several sessions at once, or a stream, which is got once.
 #[derive(Clone)]
-pub struct Folder(pub(crate) Arc<dyn Tree>);
+pub struct Source(pub(crate) Arc<dyn Tree>);
 
-impl Folder {
+impl Source {
     /// The folder at `path`, which can be a link to it.
     ///
     /// # Errors
     ///
     /// It can't be opened, is no folder, or is on a Linux older than 5.6, which can't keep to it.
     #[cfg(target_os = "linux")]
-    pub fn at(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
+    pub fn folder(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
         Ok(Self(Arc::new(crate::linux::Root::open(path.as_ref())?)))
+    }
+
+    /// Bytes that come once, in their order, as the contents of one file: a download, say. The taker gets them at
+    /// [`Address::offer`](crate::Address::offer), once. `length` is in bytes, and none if it isn't known. A stream that has another length,
+    /// or fails, ends the get.
+    ///
+    /// - **Without a length, a stream that stops early and doesn't fail is taken for whole.** So `length` is given wherever it is known, or
+    ///   `from` fails if what it reads from ended badly.
+    /// - With a length, `from` is read once more after that, to hear of more or of a failure. So it has to end there, as
+    ///   `connection.take(length)` does of a connection that stays open.
+    ///
+    /// A read of `from` can block, and one that has begun is waited for though the offer is dropped, also by the Tokio runtime as it
+    /// ends. So what gives the bytes has to end when they are no longer wanted.
+    ///
+    /// # Panics
+    ///
+    /// The system gives no random bytes.
+    #[must_use]
+    pub fn stream(from: impl std::io::Read + Send + 'static, length: Option<u64>) -> Self {
+        Self(Arc::new(Stream::new(from, length)))
     }
 }
 
 /// Something offered, for as long as the taker may use it.
 struct Offered {
-    folder: Folder,
+    source: Source,
     withdrawn: watch::Sender<bool>,
 }
 
@@ -55,15 +76,14 @@ impl Default for Asked {
 }
 
 impl Asked {
-    /// What `read` gives, from the offered folder, where to wait for it holds nothing else up; none once the
-    /// folder isn't offered.
+    /// What `read` gives, of what is offered, where to wait for it holds nothing else up; none once it isn't offered.
     pub(crate) async fn read<T: Send + 'static>(
         &self,
         read: impl FnOnce(&dyn Tree) -> T + Send + 'static,
     ) -> Option<Result<T, contracts_behaviors::Failed>> {
         let offered = self.offered.clone()?;
         let mut withdrawn = offered.withdrawn.subscribe();
-        let tree = offered.folder.0.clone();
+        let tree = offered.source.0.clone();
         let reading = async {
             let turn = self.reads.clone().acquire_owned().await;
             let read = tokio::task::spawn_blocking(move || {
@@ -81,7 +101,7 @@ impl Asked {
         }
     }
 
-    /// Whether the folder is still offered.
+    /// Whether it is still offered.
     pub(crate) fn is_offered(&self) -> bool {
         self.offered
             .as_ref()
@@ -134,18 +154,18 @@ impl Giver {
         }
     }
 
-    /// Offers `folder` to the other computer, as `name`, until the [`Offer`] is dropped. The other computer knows of it
+    /// Offers `source` to the other computer, as `name`, until the [`Offer`] is dropped. The other computer knows of it
     /// once the application has sent it the [`Offer::description`].
     ///
     /// # Panics
     ///
     /// The system gives no random bytes.
     #[must_use = "it is offered until this is dropped"]
-    pub fn offer(&self, folder: &Folder, name: &str) -> Offer {
+    pub fn offer(&self, source: &Source, name: &str) -> Offer {
         let mut id = Id::default();
         getrandom::fill(&mut id).expect("the system gives random bytes");
         let offered = Offered {
-            folder: folder.clone(),
+            source: source.clone(),
             withdrawn: watch::Sender::new(false),
         };
         locked(&self.offers).insert(id, Arc::new(offered));

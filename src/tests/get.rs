@@ -15,9 +15,10 @@ use contracts_portal::memory::Memory;
 
 use super::{joined, joined_with, says};
 use crate::files::{self, Data, File, Gap, Opened, ask};
-use crate::tree::{Contents, Entries, Is, NotOpened, State, Tree};
+use crate::taker::{Etag, What, time};
+use crate::tree::{Entries, NotOpened, NotRead, OpenFile, Tree};
 use crate::{
-    Address, Description, Folder, Getting, Giver, Name, NotGot, Offer, Piece, Taker, Want,
+    Address, Description, Getting, Giver, Name, NotGot, Offer, Piece, Source, Taker, Want,
 };
 
 /// A file as a test sets it up, on a disk that can fail.
@@ -80,21 +81,21 @@ pub(super) fn bytes(length: u64) -> Vec<u8> {
 }
 
 impl Tree for Made {
-    fn look(&self, address: &Address) -> (bool, Is) {
-        let is = match self.read(address) {
-            Ok(file) => file.state().map_or_else(Is::Unread, Is::File),
-            Err(NotOpened::Absent) if *address == at("b") => Is::Folder,
-            Err(NotOpened::Absent) => Is::Astray,
-            Err(NotOpened::Unreadable(why)) => Is::Unread(why),
+    fn look(&self, address: &Address) -> (bool, What) {
+        let what = match self.read(address) {
+            Ok(file) => file.state().map_or_else(What::Unreadable, What::File),
+            Err(NotOpened::Absent) if *address == at("b") => What::Folder,
+            Err(NotOpened::Absent) => What::Astray,
+            Err(NotOpened::Unreadable(why)) => What::Unreadable(why),
         };
-        (false, is)
+        (false, what)
     }
 
     fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
         Err(NotOpened::Absent)
     }
 
-    fn read(&self, address: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+    fn read(&self, address: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
         let at = |name: &str| Address::offer().join(&Name::new(name).unwrap());
         if *address == at("a") {
             Ok(Box::new(Made {
@@ -110,26 +111,26 @@ impl Tree for Made {
     }
 }
 
-impl Contents for Made {
-    fn state(&self) -> Result<State, String> {
+impl OpenFile for Made {
+    fn state(&self) -> Result<crate::File, String> {
         let disk = self.disk.lock().unwrap();
         let length = disk.says.unwrap_or(disk.data.len() as u64);
         let etag = [length, disk.time.cast_unsigned()].map(u64::to_le_bytes);
-        Ok(State {
+        Ok(crate::File {
             length,
-            changed: disk.time,
-            etag: etag.concat(),
+            changed: time(disk.time),
+            etag: Etag(etag.concat()),
         })
     }
 
-    fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String> {
+    fn read_at(&mut self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
         self.use_it();
         let mut disk = self.disk.lock().unwrap();
         let end = (disk.data.len() as u64).min(at.saturating_add(into.len() as u64));
         // A failing disk can fail to say that there is no more.
         if into.is_empty() || disk.bad.iter().any(|bad| at < bad.end && end > bad.start) {
             disk.failed += 1;
-            return Err("a bad\u{1b}sector".to_owned());
+            return Err(NotRead::Here("a bad\u{1b}sector".to_owned()));
         }
         let Ok(at) = usize::try_from(at) else {
             return Ok(0);
@@ -178,7 +179,7 @@ pub(super) async fn setting(disk: Disk) -> Setting {
         read: read.clone(),
         used: AtomicU64::new(0),
     };
-    let offer = giver.offer(&Folder(Arc::new(made)), "disk");
+    let offer = giver.offer(&Source(Arc::new(made)), "disk");
     Setting {
         description: offer.description().clone(),
         offer: Some(offer),
@@ -489,7 +490,7 @@ async fn a_file_is_read_no_faster_than_it_is_taken_and_ends_with_its_offer_or_th
     assert_eq!(all(&mut getting).await.2, Err(NotGot::Unoffered));
 
     let again = it.giver.offer(
-        &Folder(Arc::new(Made {
+        &Source(Arc::new(Made {
             disk: it.disk.clone(),
             read: it.read.clone(),
             used: AtomicU64::new(0),

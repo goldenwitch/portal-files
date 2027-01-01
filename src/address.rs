@@ -41,6 +41,12 @@ impl Name {
         if none { Err(NotAName) } else { Ok(Self(bytes)) }
     }
 
+    /// As much of a name that the system has as one can be.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn cut(bytes: &[u8]) -> Self {
+        Self(bytes[..bytes.len().min(NAME)].to_owned())
+    }
+
     /// The name as it is, for comparing it, or for saving a file by it.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {

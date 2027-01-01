@@ -5,7 +5,7 @@ use std::path::Path;
 
 use contracts_behaviors::testing::{sides_as, within};
 use contracts_portal::memory::Memory;
-use portal_files::{Address, Description, Folder, Name};
+use portal_files::{Address, Description, Name, Source};
 use sharing::guest::Guest;
 use sharing::owner::Owner;
 
@@ -30,7 +30,7 @@ pub fn at(names: &[&str]) -> Address {
 
 /// Shares `folder` with the guest, and gives the description that came.
 pub async fn shared(owner: &Owner<Memory>, guest: &Guest<Memory>, folder: &Path) -> Description {
-    let folder = Folder::at(folder).expect("a folder");
+    let folder = Source::folder(folder).expect("a folder");
     owner.share(&folder, "Photos");
     within(guest.offers()).await.pop().expect("offered")
 }

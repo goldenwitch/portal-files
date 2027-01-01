@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use contracts_behaviors::testing::{idle, within};
 use contracts_portal::memory::Memory;
-use portal_files::{Address, Description, Entry, Folder, NotListed, Taker, What};
+use portal_files::{Address, Description, Entry, File, NotListed, Source, Taker, What};
 use sharing::guest::Guest;
 
 use support::{at, session, shared};
@@ -58,13 +58,10 @@ async fn a_person_looks_through_a_folder_and_the_ones_in_it() {
     let entries = list(&guest.taker, &photos, &at(&[])).await.expect("listed");
     assert_eq!(names(&entries), ["2024", "beach.jpg", "\u{fffd}\\\u{fffd}"]);
     assert_eq!(entries["2024"].what, What::Folder);
-    let What::File {
-        length, changed, ..
-    } = &entries["beach.jpg"].what
-    else {
+    let What::File(file) = &entries["beach.jpg"].what else {
         panic!("{entries:?}");
     };
-    assert_eq!((*length, *changed), (1234, Some(then)));
+    assert_eq!((file.length, file.changed), (1234, Some(then)));
     // The name came as it is, though it isn't text.
     let odd = &entries["\u{fffd}\\\u{fffd}"].name;
     assert_eq!(odd.as_bytes(), b"\xff\\\n");
@@ -97,7 +94,7 @@ async fn an_etag_changes_with_the_file_and_not_with_its_name() {
     let etag = async |name: &str| {
         let entries = list(&guest.taker, &offer, &at(&[])).await.expect("listed");
         match &entries[name].what {
-            What::File { etag, .. } => etag.clone(),
+            What::File(file) => file.etag.clone(),
             what => panic!("{what:?}"),
         }
     };
@@ -161,7 +158,7 @@ async fn a_link_is_followed_as_if_the_folder_were_the_root_of_the_disk() {
     let offer = shared(&owner, &guest, &root).await;
     let entries = list(&guest.taker, &offer, &at(&[])).await.expect("listed");
     let what = |name: &str| match &entries[name].what {
-        What::File { length, .. } => format!("a file of {length}"),
+        What::File(file) => format!("a file of {}", file.length),
         what => format!("{what:?}"),
     };
     for (name, link, is) in [
@@ -193,7 +190,10 @@ async fn a_link_is_followed_as_if_the_folder_were_the_root_of_the_disk() {
     assert_eq!(through, Ok(BTreeMap::new()));
     let below = list(&guest.taker, &offer, &at(&["in"])).await;
     let below = below.expect("listed");
-    assert!(matches!(below["up"].what, What::File { length: 5, .. }));
+    assert!(matches!(
+        below["up"].what,
+        What::File(File { length: 5, .. })
+    ));
     for name in ["out", "out-in-full", "proc", "itself", "gone"] {
         let opened = list(&guest.taker, &offer, &at(&[name])).await;
         assert_eq!(opened, Err(NotListed::Absent), "{name}");
@@ -382,7 +382,7 @@ async fn a_link_that_goes_up_is_followed_while_other_things_are_moved() {
 fn only_a_folder_can_be_offered() {
     let disk = tempfile::tempdir().expect("a folder");
     fs::write(disk.path().join("file"), b"").expect("written");
-    assert!(Folder::at(disk.path().join("file")).is_err());
-    assert!(Folder::at(disk.path().join("gone")).is_err());
-    assert!(Folder::at(disk.path()).is_ok());
+    assert!(Source::folder(disk.path().join("file")).is_err());
+    assert!(Source::folder(disk.path().join("gone")).is_err());
+    assert!(Source::folder(disk.path()).is_ok());
 }

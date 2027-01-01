@@ -10,10 +10,12 @@ computer that won't start.
 - **[Look through a folder](docs/look-through-a-folder.md)** that the computer with the files offers.
 - **[Get a file](docs/get-a-file.md)** from the folder: save the file, resume a download that was cut off, and learn
   which parts of the file couldn't be read.
+- **[Pass on a stream](docs/pass-on-a-stream.md)**, such as a download, to the other computer without storing it first.
 
 | | Linux | Windows |
 | --- | --- | --- |
 | Offer a folder | 5.6 or later | |
+| Offer a stream | ✓ | ✓ |
 | Look through a folder, and get files | ✓ | ✓ |
 
 ## Try it

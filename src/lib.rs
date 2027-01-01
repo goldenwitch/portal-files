@@ -18,19 +18,20 @@ mod names;
 mod reading;
 mod saving;
 mod solver;
+mod stream;
 mod taker;
 #[cfg(test)]
 mod tests;
-// There is a folder to offer on Linux alone.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod tree;
 
 pub use address::{Address, Name, NotAName};
 pub use answer::TakerContext;
 pub use description::{Description, NotADescription};
 pub use getting::{Getting, NotGot, Piece, Want};
-pub use giver::{Folder, Giver, GiverBindings, Offer};
+pub use giver::{Giver, GiverBindings, Offer, Source};
 pub use saving::{Gap, NotSaved, Saved, Saving};
-pub use taker::{Entry, Etag, Listing, NotListed, Page, Taker, TakerBindings, TakerKinds, What};
+pub use taker::{
+    Entry, Etag, File, Listing, NotListed, Page, Taker, TakerBindings, TakerKinds, What,
+};
 
 contracts_behaviors::include_contract!(files);

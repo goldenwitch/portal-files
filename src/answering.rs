@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use contracts_behaviors::Failed;
 use contracts_behaviors::typed::{Answer, Source};
 
-use crate::address::{Address, Name};
+use crate::address::Address;
 use crate::description::Id;
 use crate::files::{self, Ask, Have, Start, ask};
 use crate::giver::Asked;
 use crate::reading::{Read, Reader};
 use crate::solver::{Folder, Next, Solver};
-use crate::tree::{Entries, Found, Is, NotOpened, Tree};
+use crate::taker::{What, sent};
+use crate::tree::{Entries, NotOpened, Tree};
 
 /// How many bytes of what the taker has are remembered, of the folders that are yet to be gone into, and of the large files.
 const REMEMBERED: usize = 64 << 20;
@@ -24,10 +25,9 @@ const WHOLE: usize = 100_000;
 /// How many steps the giver takes to the next message at most, unless there is an error in this library.
 const STEPS: usize = 10;
 
-/// The most bytes of a file in one message, of a reason, and of a name: `files.contract`'s sizes for them.
+/// The most bytes of a file in one message, and of a reason: `files.contract`'s sizes for them.
 const DATA: usize = 8192;
 const REASON: usize = 1024;
-const NAME: usize = 1024;
 
 /// One ask, and how far the answer to it has come.
 pub struct Asking {
@@ -206,15 +206,14 @@ impl Walk {
 
     /// Looks at a place to start at.
     fn look(&mut self, tree: &dyn Tree, start: Option<Address>) {
-        let (address, (link, is)) = match start {
+        let (address, (link, what)) = match start {
             Some(address) => {
                 let found = tree.look(&address);
                 (address, found)
             }
-            None => (Address::offer(), (false, Is::Astray)),
+            None => (Address::offer(), (false, What::Astray)),
         };
-        let name = Vec::new();
-        self.found(0, 0, address, Found { name, link, is });
+        self.found(0, 0, address, Vec::new(), link, what);
     }
 
     /// Opens a folder to be listed.
@@ -263,12 +262,10 @@ impl Walk {
         }
         self.solver.listed(read.len(), ended.is_none());
         for found in read {
-            let address = match Name::new(&*found.name) {
-                Ok(name) => folder.address.join(&name),
-                // One that is too long to send isn't gone into.
-                Err(_) => Address::offer(),
-            };
-            self.found(folder.entry, folder.level + 1, address, found);
+            let address = folder.address.join(&found.name);
+            let name = found.name.as_bytes().to_owned();
+            let level = folder.level + 1;
+            self.found(folder.entry, level, address, name, found.link, found.what);
         }
         match ended {
             Some(ended) => self.ready.push_back(ended),
@@ -277,24 +274,23 @@ impl Walk {
     }
 
     /// Sends an entry, or that there are too many, after which nothing else is sent.
-    fn found(&mut self, under: u64, level: u64, address: Address, found: Found) {
+    fn found(
+        &mut self,
+        under: u64,
+        level: u64,
+        address: Address,
+        name: Vec<u8>,
+        link: bool,
+        what: What,
+    ) {
         let Some(entries) = self.entries.checked_sub(1) else {
             self.ready.push_back(ask::Answering::TooMany);
             return;
         };
         self.entries = entries;
-        let Found {
-            mut name,
-            link,
-            mut is,
-        } = found;
-        if name.len() > NAME {
-            name.truncate(NAME);
-            is = Is::Unread("its name is too long".to_owned());
-        }
         let entry = self.number + 1;
-        self.ready.push_back(match is {
-            Is::Folder => {
+        self.ready.push_back(match what {
+            What::Folder => {
                 self.number = entry;
                 if level < self.levels && (level == 0 || !link) {
                     let folder = Folder {
@@ -315,25 +311,25 @@ impl Walk {
                 };
                 folder.into()
             }
-            Is::File(state) => {
+            What::File(file) => {
                 self.number = entry;
                 if self.contents {
-                    self.solver.file(entry, address, state.length);
+                    self.solver.file(entry, address, file.length);
                 }
                 let file = files::File {
                     entry,
                     under,
                     name,
                     link,
-                    length: state.length,
-                    changed: state.changed.cast_unsigned(),
-                    etag: state.etag,
+                    length: file.length,
+                    changed: sent(file.changed),
+                    etag: file.etag.0,
                 };
                 file.into()
             }
-            Is::Other => files::Other { under, name, link }.into(),
-            Is::Astray => files::Absent { under, name }.into(),
-            Is::Unread(why) => {
+            What::Other => files::Other { under, name, link }.into(),
+            What::Astray => files::Absent { under, name }.into(),
+            What::Unreadable(why) => {
                 let reason = short(&why);
                 let unread = files::Unread {
                     under,
@@ -364,16 +360,16 @@ impl Walk {
             }
         };
         let have = self.haves.get(address);
-        let have = have.filter(|(etag, _)| *etag == state.etag);
+        let have = have.filter(|(etag, _)| *etag == state.etag.0);
         let from = have.map(|(_, from)| *from);
         // The kernel's own files say that they are empty, and when they were changed can't be gone by.
         let says_empty = state.length == 0;
         if !says_empty {
             if from.is_some_and(|from| from >= state.length) {
-                self.came(file, state.etag);
+                self.came(file, state.etag.0);
                 return files::Had { file }.into();
             }
-            if let Some(first) = self.whole.get(&state.etag) {
+            if let Some(first) = self.whole.get(&state.etag.0) {
                 let first = *first;
                 return files::Same { file, first }.into();
             }
@@ -387,12 +383,12 @@ impl Walk {
         if let Some((data, altered)) = reader.whole(most) {
             self.bytes = self.bytes.saturating_sub(data.len() as u64);
             if !altered && reader.is_sure() {
-                self.came(file, reader.state().etag.clone());
+                self.came(file, reader.state().etag.0.clone());
             }
             let brief = files::Brief {
                 file,
-                changed: reader.state().changed.cast_unsigned(),
-                etag: reader.state().etag.clone(),
+                changed: sent(reader.state().changed),
+                etag: reader.state().etag.0.clone(),
                 altered,
                 data,
             };
@@ -403,8 +399,8 @@ impl Walk {
             file,
             sized: length.is_some(),
             length: length.unwrap_or(0),
-            changed: state.changed.cast_unsigned(),
-            etag: state.etag.clone(),
+            changed: sent(state.changed),
+            etag: state.etag.0.clone(),
             from: start,
         };
         self.file = Some((file, reader));
@@ -443,7 +439,7 @@ impl Walk {
             Read::Gap(length) => files::Gap { length }.into(),
             Read::Whole(altered) => {
                 if !altered && reader.is_sure() {
-                    self.came(file, reader.state().etag.clone());
+                    self.came(file, reader.state().etag.0.clone());
                 }
                 return Some(files::Whole { altered }.into());
             }
@@ -484,14 +480,16 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::tree::{Contents, State};
+    use crate::address::Name;
+    use crate::taker::{Entry, Etag, File as Is, time};
+    use crate::tree::{NotRead, OpenFile};
 
     /// What is at each address, and what is in it if it is a file. A link has the address that it leads to.
     #[derive(Clone, Default)]
-    struct Made(BTreeMap<&'static str, What>);
+    struct Made(BTreeMap<&'static str, Put>);
 
     #[derive(Clone)]
-    enum What {
+    enum Put {
         Folder,
         File(Vec<u8>, u8),
         /// It breaks after so many bytes.
@@ -503,38 +501,38 @@ mod tests {
         Locked,
     }
 
-    use What::{Altering, Breaking, File, Folder, Link, Locked, Unread};
+    use Put::{Altering, Breaking, File, Folder, Link, Locked, Unread};
 
     impl Made {
-        fn at(&self, address: &str) -> Option<(bool, &'static str, &What)> {
+        fn at(&self, address: &str) -> Option<(bool, &'static str, &Put)> {
             match self.0.get_key_value(address)? {
                 (_, Link(to)) => self.at(to).map(|(_, at, what)| (true, at, what)),
                 (at, what) => Some((false, at, what)),
             }
         }
 
-        fn is(&self, address: &str) -> Is {
+        fn is(&self, address: &str) -> What {
             match self.at(address) {
-                None => Is::Astray,
-                Some((_, _, Folder)) => Is::Folder,
-                Some((_, _, Unread)) => Is::Unread("a bad sector".into()),
-                Some((_, at, what)) => Is::File(state(at, what)),
+                None => What::Astray,
+                Some((_, _, Folder)) => What::Folder,
+                Some((_, _, Unread)) => What::Unreadable("a bad sector".into()),
+                Some((_, at, what)) => What::File(state(at, what)),
             }
         }
     }
 
     /// The etag is the first byte of the address, the length and the time: `h/a` and `h/b` are one file.
-    fn state(at: &str, what: &What) -> State {
-        let (length, time) = match what {
-            File(data, time) => (data.len(), *time),
+    fn state(file: &str, what: &Put) -> Is {
+        let (length, at) = match what {
+            File(data, at) => (data.len(), *at),
             Breaking(data, _) | Altering(data) => (data.len(), 0),
             _ => (1, 0),
         };
-        let number = if at.starts_with('h') { "h" } else { at };
-        State {
+        let number = if file.starts_with('h') { "h" } else { file };
+        Is {
             length: length as u64,
-            changed: 0,
-            etag: format!("{number}:{length}:{time}").into_bytes(),
+            changed: time(0),
+            etag: Etag(format!("{number}:{length}:{at}").into_bytes()),
         }
     }
 
@@ -543,7 +541,7 @@ mod tests {
     }
 
     impl Tree for Made {
-        fn look(&self, address: &Address) -> (bool, Is) {
+        fn look(&self, address: &Address) -> (bool, What) {
             let address = text(address);
             let link = matches!(self.0.get(&*address), Some(Link(_)));
             (link, self.is(&address))
@@ -560,10 +558,10 @@ mod tests {
                     };
                     let names = self.0.keys().filter_map(|key| {
                         let name = key.strip_prefix(&below)?;
-                        (!name.is_empty() && !name.contains('/')).then(|| Found {
-                            name: name.into(),
+                        (!name.is_empty() && !name.contains('/')).then(|| Entry {
+                            name: Name::new(name).unwrap(),
                             link: matches!(self.0[key], Link(_)),
-                            is: self.is(key),
+                            what: self.is(key),
                         })
                     });
                     Ok(Box::new(Listing(names.collect(), address)))
@@ -572,7 +570,7 @@ mod tests {
             }
         }
 
-        fn read(&self, address: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+        fn read(&self, address: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
             match self.at(&text(address)) {
                 None | Some((_, _, Folder | Unread | Link(_))) => Err(NotOpened::Absent),
                 Some((_, _, Locked)) => Err(NotOpened::Unreadable("no".into())),
@@ -581,12 +579,12 @@ mod tests {
         }
     }
 
-    struct Listing(VecDeque<Found>, String);
+    struct Listing(VecDeque<Entry>, String);
 
     impl Entries for Listing {
-        fn next(&mut self) -> Option<Result<Found, String>> {
+        fn next(&mut self) -> Option<Result<Entry, String>> {
             let found = self.0.pop_front()?;
-            if found.name == b"bad" {
+            if found.name.as_bytes() == b"bad" {
                 return Some(Err("a bad sector".into()));
             }
             Some(Ok(found))
@@ -600,20 +598,21 @@ mod tests {
         }
     }
 
-    struct Reading(&'static str, What, Mutex<u64>);
+    struct Reading(&'static str, Put, Mutex<u64>);
 
-    impl Contents for Reading {
-        fn state(&self) -> Result<State, String> {
+    impl OpenFile for Reading {
+        fn state(&self) -> Result<Is, String> {
             let mut state = state(self.0, &self.1);
             let mut asked = self.2.lock().unwrap();
             if matches!(self.1, Altering(_)) {
-                state.changed = i64::try_from(*asked).unwrap();
+                // No system's clock is too coarse for it.
+                state.changed = time(i64::try_from(*asked).unwrap() * 1_000_000);
                 *asked += 1;
             }
             Ok(state)
         }
 
-        fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String> {
+        fn read_at(&mut self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
             let (data, end) = match &self.1 {
                 File(data, _) | Altering(data) => (data, data.len()),
                 Breaking(data, end) => (data, *end),
@@ -621,7 +620,7 @@ mod tests {
             };
             let at = usize::try_from(at).unwrap();
             if (end..data.len()).contains(&at) {
-                return Err("a bad sector".into());
+                return Err(NotRead::Here("a bad sector".into()));
             }
             let read = into.len().min(end.saturating_sub(at));
             into[..read].copy_from_slice(&data[at..at + read]);
@@ -633,11 +632,11 @@ mod tests {
         }
     }
 
-    fn made(all: &[(&'static str, What)]) -> Made {
+    fn made(all: &[(&'static str, Put)]) -> Made {
         Made(all.iter().cloned().collect())
     }
 
-    fn file(data: &str) -> What {
+    fn file(data: &str) -> Put {
         File(data.into(), 0)
     }
 
@@ -1090,15 +1089,15 @@ mod tests {
     struct Wide(usize);
 
     impl Tree for Wide {
-        fn look(&self, _: &Address) -> (bool, Is) {
-            (false, Is::Folder)
+        fn look(&self, _: &Address) -> (bool, What) {
+            (false, What::Folder)
         }
 
         fn list(&self, _: &Address) -> Result<Box<dyn Entries>, NotOpened> {
-            let found = |n: usize| Found {
-                name: n.to_string().into(),
+            let found = |n: usize| Entry {
+                name: Name::new(n.to_string()).unwrap(),
                 link: false,
-                is: Is::File(state("w", &file("w"))),
+                what: What::File(state("w", &file("w"))),
             };
             Ok(Box::new(Listing(
                 (0..self.0).map(found).collect(),
@@ -1106,7 +1105,7 @@ mod tests {
             )))
         }
 
-        fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+        fn read(&self, _: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
             Err(NotOpened::Absent)
         }
     }
