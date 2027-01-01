@@ -38,10 +38,10 @@ test](../sharing/tests/over_a_portal.rs) starts the two sides over real portals.
 ## Offer the folder
 
 ```rust
-use portal_files::{Folder, Giver, Offer};
+use portal_files::{Giver, Offer, Source};
 
 fn share(giver: &Giver) -> std::io::Result<(Offer, Vec<u8>)> {
-    let folder = Folder::at("/srv/photos")?;
+    let folder = Source::folder("/srv/photos")?;
     let offer = giver.offer(&folder, "Photos");
     let description = offer.description().to_bytes();
     Ok((offer, description))
@@ -72,7 +72,7 @@ async fn show<S: Session>(taker: &Taker<S>, description: &[u8]) -> Result<bool, 
     for entry in page.entries {
         match entry.what {
             What::Folder => println!("{}/", entry.name),
-            What::File { length, .. } => println!("{}, {length} bytes", entry.name),
+            What::File(file) => println!("{}, {} bytes", entry.name, file.length),
             What::Other | What::Astray => println!("{}, which can't be opened", entry.name),
             What::Unreadable(why) => println!("{}: {why}", entry.name),
         }

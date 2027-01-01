@@ -8,13 +8,15 @@ use contracts_behaviors::testing::{idle, lose, sides_as, within};
 use contracts_behaviors::typed::stock;
 use contracts_portal::memory::Memory;
 
+mod contents;
 mod get;
 mod save;
 
 use crate::files::{self, Ask, Start, ask};
-use crate::tree::{Contents, Entries, Found, Is, NotOpened, Tree};
+use crate::tree::{Entries, NotOpened, OpenFile, Tree};
 use crate::{
-    Address, Description, Entry, Folder, Giver, GiverBindings, Listing, NotListed, Taker, What,
+    Address, Description, Entry, Giver, GiverBindings, Listing, Name, NotListed, Source, Taker,
+    What,
 };
 
 /// A folder of `length` folders, whose third can't be looked at, and which can be read as far as `readable`.
@@ -25,11 +27,11 @@ struct Failing {
 }
 
 impl Tree for Failing {
-    fn look(&self, _: &Address) -> (bool, Is) {
-        (false, Is::Folder)
+    fn look(&self, _: &Address) -> (bool, What) {
+        (false, What::Folder)
     }
 
-    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+    fn read(&self, _: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
         Err(NotOpened::Absent)
     }
 
@@ -61,7 +63,7 @@ impl Entries for Failed {
         Ok(true)
     }
 
-    fn next(&mut self) -> Option<Result<Found, String>> {
+    fn next(&mut self) -> Option<Result<Entry, String>> {
         if self.at == self.length {
             return None;
         }
@@ -70,14 +72,14 @@ impl Entries for Failed {
         }
         self.at += 1;
         self.read.store(self.at, Ordering::SeqCst);
-        let is = if self.at == 3 {
-            Is::Unread("a bad\u{1b}sector".to_owned())
+        let what = if self.at == 3 {
+            What::Unreadable("a bad\u{1b}sector".to_owned())
         } else {
-            Is::Folder
+            What::Folder
         };
-        let name = self.at.to_string().into_bytes();
+        let name = Name::new(self.at.to_string()).expect("a name");
         let link = self.at == 3;
-        Some(Ok(Found { name, link, is }))
+        Some(Ok(Entry { name, link, what }))
     }
 }
 
@@ -89,14 +91,14 @@ async fn joined(giver: GiverBindings) -> (Taker<Memory>, files::giver::Running<M
     (Taker::new(taker.kinds()), giving, session)
 }
 
-fn failing(length: usize, readable: usize) -> (Folder, Arc<AtomicUsize>) {
+fn failing(length: usize, readable: usize) -> (Source, Arc<AtomicUsize>) {
     let read = Arc::new(AtomicUsize::new(0));
     let tree = Failing {
         length,
         readable,
         read: read.clone(),
     };
-    (Folder(Arc::new(tree)), read)
+    (Source(Arc::new(tree)), read)
 }
 
 /// The next entry, by itself.
@@ -216,7 +218,7 @@ async fn a_page_that_was_not_waited_for_is_in_the_next() {
     let giver = Giver::new();
     let (taker, _running, _session) = joined(giver.bindings()).await;
     let let_go = LetGo::default();
-    let slow = Folder(Arc::new(Slow(let_go.0.clone())));
+    let slow = Source(Arc::new(Slow(let_go.0.clone())));
     let offer = giver.offer(&slow, "disk");
     let listing = taker.list(offer.description(), &Address::offer()).await;
     let mut listing = listing.expect("asked");
@@ -243,11 +245,11 @@ async fn a_page_that_was_not_waited_for_is_in_the_next() {
 struct Slow(Arc<AtomicBool>);
 
 impl Tree for Slow {
-    fn look(&self, _: &Address) -> (bool, Is) {
-        (false, Is::Folder)
+    fn look(&self, _: &Address) -> (bool, What) {
+        (false, What::Folder)
     }
 
-    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+    fn read(&self, _: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
         Err(NotOpened::Absent)
     }
 
@@ -259,14 +261,14 @@ impl Tree for Slow {
 struct Slowly(usize, Arc<AtomicBool>);
 
 impl Entries for Slowly {
-    fn next(&mut self) -> Option<Result<Found, String>> {
+    fn next(&mut self) -> Option<Result<Entry, String>> {
         while self.0 == 64 && !self.1.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let name = self.0.to_string().into_bytes();
-        let (link, is) = (false, Is::Folder);
+        let name = Name::new(self.0.to_string()).expect("a name");
+        let (link, what) = (false, What::Folder);
         self.0 += 1;
-        (self.0 <= 65).then_some(Ok(Found { name, link, is }))
+        (self.0 <= 65).then_some(Ok(Entry { name, link, what }))
     }
 
     fn still_there(&self) -> Result<bool, String> {
@@ -288,11 +290,11 @@ impl Drop for LetGo {
 struct Stuck(Arc<AtomicUsize>, Arc<AtomicBool>);
 
 impl Tree for Stuck {
-    fn look(&self, _: &Address) -> (bool, Is) {
-        (false, Is::Folder)
+    fn look(&self, _: &Address) -> (bool, What) {
+        (false, What::Folder)
     }
 
-    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+    fn read(&self, _: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
         Err(NotOpened::Absent)
     }
 
@@ -311,7 +313,7 @@ async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_
     let (taker, _running, _session) = joined(giver.bindings()).await;
     let waiting = Arc::new(AtomicUsize::new(0));
     let let_go = LetGo::default();
-    let folder = Folder(Arc::new(Stuck(waiting.clone(), let_go.0.clone())));
+    let folder = Source(Arc::new(Stuck(waiting.clone(), let_go.0.clone())));
     let soon = std::time::Duration::from_secs(5);
     let offer = giver.offer(&folder, "disk");
     let root = Address::offer();
@@ -335,14 +337,14 @@ async fn a_disk_that_doesnt_answer_takes_up_no_more_threads_however_often_it_is_
 }
 
 /// A folder with one entry in it.
-struct One(fn() -> Found);
+struct One(fn() -> Entry);
 
 impl Tree for One {
-    fn look(&self, _: &Address) -> (bool, Is) {
-        (false, Is::Folder)
+    fn look(&self, _: &Address) -> (bool, What) {
+        (false, What::Folder)
     }
 
-    fn read(&self, _: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+    fn read(&self, _: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
         Err(NotOpened::Absent)
     }
 
@@ -351,10 +353,10 @@ impl Tree for One {
     }
 }
 
-struct Once(Option<Found>);
+struct Once(Option<Entry>);
 
 impl Entries for Once {
-    fn next(&mut self) -> Option<Result<Found, String>> {
+    fn next(&mut self) -> Option<Result<Entry, String>> {
         self.0.take().map(Ok)
     }
 
@@ -367,28 +369,21 @@ impl Entries for Once {
 async fn what_is_too_long_to_send_is_cut() {
     let giver = Giver::new();
     let (taker, _running, _session) = joined(giver.bindings()).await;
-    let reason = || Found {
-        name: b"a".to_vec(),
+    let reason = || Entry {
+        name: Name::new("a").expect("a name"),
         link: false,
-        is: Is::Unread("é".repeat(1000)),
+        what: What::Unreadable("é".repeat(1000)),
     };
-    let name = || Found {
-        name: vec![b'a'; 1025],
+    let longest = || Entry {
+        name: Name::new(vec![b'a'; 1024]).expect("a name"),
         link: false,
-        is: Is::Folder,
+        what: What::Unreadable("as it was".to_owned()),
     };
-    let longest = || Found {
-        name: vec![b'a'; 1024],
-        link: false,
-        is: Is::Unread("as it was".to_owned()),
-    };
-    let too_long = "its name is too long".to_owned();
     for (one, length, why) in [
         (One(reason), 1, "é".repeat(512)),
-        (One(name), 1024, too_long),
         (One(longest), 1024, "as it was".to_owned()),
     ] {
-        let offer = giver.offer(&Folder(Arc::new(one)), "");
+        let offer = giver.offer(&Source(Arc::new(one)), "");
         let listing = taker.list(offer.description(), &Address::offer()).await;
         let entry = next(&mut listing.expect("asked")).await;
         let entry = entry.expect("listed").expect("an entry");

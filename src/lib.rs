@@ -8,6 +8,7 @@
 mod address;
 mod answer;
 mod answering;
+mod contents;
 mod description;
 mod getting;
 mod giver;
@@ -27,10 +28,13 @@ mod tree;
 
 pub use address::{Address, Name, NotAName};
 pub use answer::TakerContext;
+pub use contents::{Contents, NotRead};
 pub use description::{Description, NotADescription};
 pub use getting::{Getting, NotGot, Piece, Want};
-pub use giver::{Folder, Giver, GiverBindings, Offer};
+pub use giver::{Giver, GiverBindings, Offer, Source};
 pub use saving::{Gap, NotSaved, Saved, Saving};
-pub use taker::{Entry, Etag, Listing, NotListed, Page, Taker, TakerBindings, TakerKinds, What};
+pub use taker::{
+    Entry, Etag, File, Listing, NotListed, Page, Taker, TakerBindings, TakerKinds, What,
+};
 
 contracts_behaviors::include_contract!(files);

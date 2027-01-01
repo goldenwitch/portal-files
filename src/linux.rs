@@ -11,8 +11,10 @@ use std::sync::Arc;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 
-use crate::address::Address;
-use crate::tree::{Contents, Entries, Found, Is, NotOpened, State, Tree};
+use crate::address::{Address, Name};
+use crate::contents::NotRead;
+use crate::taker::{Entry, Etag, File, What, time};
+use crate::tree::{Entries, NotOpened, OpenFile, Tree};
 
 /// How many times an open is tried again that the kernel gave up because something moved meanwhile.
 const TRIES: usize = 64;
@@ -52,7 +54,7 @@ fn why(error: Errno) -> String {
 }
 
 impl Tree for Root {
-    fn look(&self, address: &Address) -> (bool, Is) {
+    fn look(&self, address: &Address) -> (bool, What) {
         let address = address.as_bytes();
         let itself = open_in(&self.0, address, OFlags::PATH.union(OFlags::NOFOLLOW));
         let link = itself
@@ -73,7 +75,7 @@ impl Tree for Root {
         }))
     }
 
-    fn read(&self, address: &Address) -> Result<Box<dyn Contents>, NotOpened> {
+    fn read(&self, address: &Address) -> Result<Box<dyn OpenFile>, NotOpened> {
         let address = address.as_bytes();
         // Looked at first, since to open some devices and pipes is to do something with them.
         let found = open_in(&self.0, address, OFlags::PATH).map_err(not_opened)?;
@@ -122,15 +124,16 @@ struct Read {
     file: OwnedFd,
 }
 
-impl Contents for Read {
-    fn state(&self) -> Result<State, String> {
+impl OpenFile for Read {
+    fn state(&self) -> Result<File, String> {
         rustix::fs::fstat(&self.file)
             .map(|stat| state(&stat))
             .map_err(why)
     }
 
-    fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, String> {
-        rustix::io::retry_on_intr(|| rustix::io::pread(&self.file, &mut *into, at)).map_err(why)
+    fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
+        rustix::io::retry_on_intr(|| rustix::io::pread(&self.file, &mut *into, at))
+            .map_err(|error| NotRead::Here(why(error)))
     }
 
     fn still_there(&self) -> Result<bool, String> {
@@ -156,7 +159,7 @@ impl Entries for Listed {
         Ok(mine.st_nlink > 0 && is_at(&self.root, &self.address, &mine)?)
     }
 
-    fn next(&mut self) -> Option<Result<Found, String>> {
+    fn next(&mut self) -> Option<Result<Entry, String>> {
         loop {
             let Some(entry) = self.entries.next() else {
                 return self.next_lost();
@@ -173,16 +176,13 @@ impl Entries for Listed {
                 // It has gone since the folder was read, or the disk lists what it hasn't got.
                 Err(Errno::NOENT) => self.lost.push(name.to_owned()),
                 Err(error) => {
-                    let is = Is::Unread(why(error));
-                    let name = name.to_owned();
-                    let link = false;
-                    return Some(Ok(Found { name, link, is }));
+                    let what = What::Unreadable(why(error));
+                    return Some(Ok(named(name, false, what)));
                 }
                 Ok(stat) => {
                     let link = FileType::from_raw_mode(stat.st_mode) == FileType::Symlink;
-                    let is = if link { self.follow(name) } else { is(&stat) };
-                    let name = name.to_owned();
-                    return Some(Ok(Found { name, link, is }));
+                    let what = if link { self.follow(name) } else { is(&stat) };
+                    return Some(Ok(named(name, link, what)));
                 }
             }
         }
@@ -191,7 +191,7 @@ impl Entries for Listed {
 
 impl Listed {
     /// The next of what couldn't be found and is listed still, once all else was given.
-    fn next_lost(&mut self) -> Option<Result<Found, String>> {
+    fn next_lost(&mut self) -> Option<Result<Entry, String>> {
         while let Some(name) = self.lost.pop() {
             let listed = match Dir::read_from(&self.folder) {
                 Ok(entries) => entries,
@@ -199,16 +199,15 @@ impl Listed {
             };
             let mut listed = listed.filter_map(Result::ok);
             if listed.any(|entry| entry.file_name().to_bytes() == name) {
-                let is = Is::Unread("it is listed, and can't be found".to_owned());
-                let link = false;
-                return Some(Ok(Found { name, link, is }));
+                let what = What::Unreadable("it is listed, and can't be found".to_owned());
+                return Some(Ok(named(&name, false, what)));
             }
         }
         None
     }
 
     /// What the link `name` in this folder leads to.
-    fn follow(&self, name: &[u8]) -> Is {
+    fn follow(&self, name: &[u8]) -> What {
         let mut address = self.address.clone();
         if !address.is_empty() {
             address.push(b'/');
@@ -218,24 +217,36 @@ impl Listed {
     }
 }
 
+/// An entry by the name that the system has for it. One whose name is too long to send has as much of it as can be.
+fn named(name: &[u8], link: bool, what: What) -> Entry {
+    let whole = Name::new(name);
+    let what = if whole.is_ok() {
+        what
+    } else {
+        What::Unreadable("its name is too long".to_owned())
+    };
+    let name = whole.unwrap_or_else(|_| Name::cut(name));
+    Entry { name, link, what }
+}
+
 /// What `address` leads to.
-fn led(root: &OwnedFd, address: &[u8]) -> Is {
+fn led(root: &OwnedFd, address: &[u8]) -> What {
     match open_in(root, address, OFlags::PATH).and_then(rustix::fs::fstat) {
         Ok(stat) => is(&stat),
-        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Is::Astray,
-        Err(error) => Is::Unread(why(error)),
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => What::Astray,
+        Err(error) => What::Unreadable(why(error)),
     }
 }
 
-fn is(stat: &Stat) -> Is {
+fn is(stat: &Stat) -> What {
     match FileType::from_raw_mode(stat.st_mode) {
-        FileType::Directory => Is::Folder,
-        FileType::RegularFile => Is::File(state(stat)),
-        _ => Is::Other,
+        FileType::Directory => What::Folder,
+        FileType::RegularFile => What::File(state(stat)),
+        _ => What::Other,
     }
 }
 
-fn state(stat: &Stat) -> State {
+fn state(stat: &Stat) -> File {
     let length = stat.st_size.cast_unsigned();
     let changed = stat
         .st_mtime
@@ -243,10 +254,10 @@ fn state(stat: &Stat) -> State {
         .saturating_add(i64::try_from(stat.st_mtime_nsec).unwrap_or(0));
     // The disk's own number for the file, which a move keeps, and the disk's.
     let etag = [stat.st_dev, stat.st_ino, length, changed.cast_unsigned()];
-    State {
+    File {
         length,
-        changed,
-        etag: etag.map(u64::to_le_bytes).concat(),
+        changed: time(changed),
+        etag: Etag(etag.map(u64::to_le_bytes).concat()),
     }
 }
 
@@ -273,14 +284,14 @@ mod tests {
         }
         let root = Root::open(folder.path()).expect("a folder");
         let look = |address: &str| {
-            let (link, is) = root.look(&Address::read(address.into()).expect("an address"));
-            (link, matches!(is, Is::File(_)), is == Is::Astray)
+            let (link, what) = root.look(&Address::read(address.into()).expect("an address"));
+            (link, matches!(what, What::File(_)), what == What::Astray)
         };
         assert_eq!(look("file"), (false, true, false));
         assert_eq!(look("link"), (true, true, false));
         assert_eq!(look("nowhere"), (true, false, true));
         assert_eq!(look("gone"), (false, false, true));
-        assert_eq!(root.look(&Address::offer()), (false, Is::Folder));
+        assert_eq!(root.look(&Address::offer()), (false, What::Folder));
     }
 
     #[test]
@@ -318,10 +329,20 @@ mod tests {
             // As a disk that lists what it hasn't got leaves them, and one that has gone.
             lost: vec![b"listed".to_vec(), b"gone".to_vec()],
         };
-        let mut next = || listed.next().map(|found| found.expect("an entry").is);
-        assert!(matches!(next(), Some(Is::File(_))));
-        assert!(matches!(next(), Some(Is::Unread(_))));
+        let mut next = || listed.next().map(|found| found.expect("an entry").what);
+        assert!(matches!(next(), Some(What::File(_))));
+        assert!(matches!(next(), Some(What::Unreadable(_))));
         assert_eq!(next(), None);
+    }
+
+    #[test]
+    fn a_name_that_is_too_long_is_cut_and_told_of() {
+        let of = |length| named(&vec![b'a'; length], false, What::Folder);
+        assert_eq!(of(1024).what, What::Folder);
+        let long = of(1025);
+        assert_eq!(long.name.as_bytes().len(), 1024);
+        let why = "its name is too long".to_owned();
+        assert_eq!(long.what, What::Unreadable(why));
     }
 
     #[test]

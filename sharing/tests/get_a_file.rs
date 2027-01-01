@@ -59,11 +59,14 @@ async fn a_file_that_was_listed_is_got_and_saved() {
     let address = at(&["2024"]).join(&entry.name);
     let getting = guest.taker.get(&offer, &address, Want::Whole, 70_000);
     let getting = within(getting).await.expect("got");
-    let What::File { etag, changed, .. } = &entry.what else {
+    let What::File(file) = &entry.what else {
         panic!("{entry:?}");
     };
     // What a list says of a file is what a get says.
-    assert_eq!((getting.etag(), getting.changed()), (etag, *changed));
+    assert_eq!(
+        (getting.etag(), getting.changed()),
+        (&file.etag, file.changed)
+    );
     let mut saving = Saving::new(here.path(), entry.name.clone());
     let saved = within(saving.save(getting, |_| {})).await.expect("saved");
     assert_eq!(saved.path, here.path().join("beach.jpg"));
@@ -73,7 +76,7 @@ async fn a_file_that_was_listed_is_got_and_saved() {
 
     let again = guest
         .taker
-        .get(&offer, &address, Want::Unless(etag.clone()), 1 << 30);
+        .get(&offer, &address, Want::Unless(file.etag.clone()), 1 << 30);
     assert_eq!(within(again).await.err(), Some(NotGot::Same));
     owner.stop();
     let after = get(&guest.taker, &offer, &address, 0).await;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! Gives a file's contents, past what can't be read of it.
 
-use crate::tree::{Contents, State};
+use crate::contents::NotRead;
+use crate::taker::File;
+use crate::tree::OpenFile;
 
 /// The most bytes that are read at once.
 const PIECE: usize = 65536;
@@ -25,9 +27,9 @@ pub(crate) enum Read {
 
 /// A file as it is read, a piece at a time.
 pub(crate) struct Reader {
-    file: Box<dyn Contents>,
+    file: Box<dyn OpenFile>,
     /// How it was as it was opened.
-    state: State,
+    state: File,
     /// How much of it is given; none where that is all there is.
     length: Option<u64>,
     /// What was read of it before anything was asked for.
@@ -41,7 +43,7 @@ pub(crate) struct Reader {
 
 impl Reader {
     /// To read a file that is open, and is as `state` says, from the byte numbered `from`.
-    pub(crate) fn new(file: Box<dyn Contents>, state: State, from: u64) -> Self {
+    pub(crate) fn new(file: Box<dyn OpenFile>, state: File, from: u64) -> Self {
         let mut reader = Self {
             length: (state.length > 0).then_some(state.length),
             file,
@@ -58,7 +60,7 @@ impl Reader {
     }
 
     /// How the file was as it was opened.
-    pub(crate) fn state(&self) -> &State {
+    pub(crate) fn state(&self) -> &File {
         &self.state
     }
 
@@ -85,8 +87,11 @@ impl Reader {
                     }
                     data.extend(more);
                 }
-                // It is met again, and passed over, as the file is given.
-                Err(_) => return,
+                // It is met again as the file is given, after what was read before it.
+                Err(_) => {
+                    self.first = (!data.is_empty()).then_some(data);
+                    return;
+                }
             }
         }
         if self.length.is_some_and(|length| length < data.len() as u64) {
@@ -139,8 +144,9 @@ impl Reader {
                 self.in_a_row = 0;
                 Read::Data(data)
             }
-            Err(why) if self.in_a_row >= STOPPED => Read::Broken(Some(why)),
-            Err(_) => {
+            Err(NotRead::Ended(why)) => Read::Broken(Some(why)),
+            Err(NotRead::Here(why)) if self.in_a_row >= STOPPED => Read::Broken(Some(why)),
+            Err(NotRead::Here(_)) => {
                 let length = self.gap();
                 self.at = self.at.saturating_add(length);
                 self.in_a_row += length;
@@ -151,15 +157,22 @@ impl Reader {
     }
 
     /// The next bytes, as many as can be read at once; none at the end.
-    fn piece(&self) -> Result<Vec<u8>, String> {
-        self.read(self.most(PIECE as u64), self.at).or_else(|why| {
-            let block = self.most(self.block());
-            self.read(block, self.at).map_err(|_| why)
-        })
+    fn piece(&self) -> Result<Vec<u8>, NotRead> {
+        match self.read(self.most(PIECE as u64), self.at) {
+            Err(NotRead::Here(why)) => {
+                let block = self.most(self.block());
+                let read = self.read(block, self.at);
+                read.map_err(|again| match again {
+                    NotRead::Here(_) => NotRead::Here(why),
+                    ended => ended,
+                })
+            }
+            read => read,
+        }
     }
 
     /// Up to `most` bytes from the one numbered `at`; none at the end.
-    fn read(&self, most: usize, at: u64) -> Result<Vec<u8>, String> {
+    fn read(&self, most: usize, at: u64) -> Result<Vec<u8>, NotRead> {
         let mut data = vec![0; most];
         let read = self.file.read_at(&mut data, at)?;
         data.truncate(read);

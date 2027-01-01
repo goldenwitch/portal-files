@@ -195,11 +195,11 @@ impl<S: Session> Listing<S> {
         let (under, name, link, what) = match self.answer.next().await? {
             Said::Folder(it) => (it.under, it.name, it.link, What::Folder),
             Said::File(it) => {
-                let file = What::File {
+                let file = What::File(File {
                     length: it.length,
                     changed: time(it.changed.cast_signed()),
                     etag: Etag(it.etag),
-                };
+                });
                 (it.under, it.name, it.link, file)
             }
             Said::Other(it) => (it.under, it.name, it.link, What::Other),
@@ -232,6 +232,18 @@ pub(crate) fn time(nanoseconds: i64) -> Option<SystemTime> {
     }
 }
 
+/// How a time is sent: in nanoseconds after the start of 1970, or before it. One that is further off than that goes, or that isn't known, is
+/// the start of 1970.
+pub(crate) fn sent(time: Option<SystemTime>) -> u64 {
+    let nanoseconds = |away: Duration| i64::try_from(away.as_nanos()).unwrap_or(0);
+    let time = time.unwrap_or(SystemTime::UNIX_EPOCH);
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => nanoseconds(after),
+        Err(before) => -nanoseconds(before.duration()),
+    }
+    .cast_unsigned()
+}
+
 /// One thing in a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -245,19 +257,23 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
     Folder,
-    File {
-        /// In bytes.
-        length: u64,
-        /// When its contents were last changed, by the giver's clock; none if this computer can't tell such a time.
-        changed: Option<SystemTime>,
-        etag: Etag,
-    },
+    File(File),
     /// Neither, such as a device. It can't be opened.
     Other,
     /// A link that leads outside the offer, or to nothing. It can't be opened.
     Astray,
     /// The giver could not look at it, and why, for a person to read.
     Unreadable(String),
+}
+
+/// A file as it was when the giver looked at it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// In bytes.
+    pub length: u64,
+    /// When its contents were last changed, by the giver's clock; none if this computer can't tell such a time.
+    pub changed: Option<SystemTime>,
+    pub etag: Etag,
 }
 
 /// The giver's mark for a file as it was. A file whose contents have changed has another, as far as the giver can
@@ -320,6 +336,10 @@ mod tests {
         assert_eq!(time(1000), Some(then + away));
         assert_eq!(time(-1000), Some(then - away));
         assert_eq!(time(0), Some(then));
+        for nanoseconds in [1000_i64, -1000, 0] {
+            assert_eq!(sent(time(nanoseconds)).cast_signed(), nanoseconds);
+        }
+        assert_eq!(sent(None), 0);
     }
 
     #[test]

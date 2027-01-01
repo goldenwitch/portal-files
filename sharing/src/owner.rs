@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use contracts_behaviors::typed::stock;
 use contracts_behaviors::{Contracted, Session, Unbound};
-use portal_files::{Folder, Giver, Offer, Taker, TakerContext};
+use portal_files::{Giver, Offer, Source, Taker, TakerContext};
 
 use crate::sharing::{self, Offered, offers};
 
@@ -50,8 +50,8 @@ impl<S: Session> Owner<S> {
     }
 
     /// Lets the guest use `folder`.
-    pub fn share(&self, folder: &Folder, name: &str) {
-        let offer = self.giver.offer(folder, name);
+    pub fn share(&self, source: &Source, name: &str) {
+        let offer = self.giver.offer(source, name);
         self.offers.lock().expect("unpoisoned").push(offer);
     }
 

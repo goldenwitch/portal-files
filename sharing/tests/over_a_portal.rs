@@ -7,7 +7,7 @@ use std::fs;
 use contracts_behaviors::Contracted;
 use contracts_behaviors::testing::within;
 use portal_dropspot::testing::{Community, settings};
-use portal_files::{Address, Folder, Name, NotListed, Saving, Want};
+use portal_files::{Address, Name, NotListed, Saving, Source, Want};
 use sharing::guest::Guest;
 use sharing::owner::Owner;
 use sharing::sharing as contract;
@@ -35,7 +35,7 @@ async fn a_list_and_a_file_come_over_a_portal_and_go_on_after_the_connection_was
     let owner = Owner::run(one.expect("a side")).expect("the owner's side");
     let guest = Guest::run(other.expect("a side")).expect("the guest's side");
 
-    owner.share(&Folder::at(disk.path()).expect("a folder"), "Photos");
+    owner.share(&Source::folder(disk.path()).expect("a folder"), "Photos");
     let photos = within(guest.offers()).await.pop().expect("offered");
     assert_eq!(photos.name(), "Photos");
     let listing = within(guest.taker.list(&photos, &Address::offer())).await;

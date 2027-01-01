@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::{Semaphore, watch};
 
 use crate::answering::{Asking, bind};
+use crate::contents::{Contents, One};
 use crate::description::{Description, Id};
 use crate::files;
 use crate::tree::Tree;
@@ -18,25 +19,36 @@ pub type GiverBindings = files::giver::Bindings<Asking>;
 /// so a disk that doesn't answer would otherwise take up the application's threads.
 const READS: usize = 8;
 
-/// A folder on this computer, to offer. The same one can be offered in several sessions.
+/// What is offered: a folder, or the contents of one file. The same one can be offered in several sessions.
 #[derive(Clone)]
-pub struct Folder(pub(crate) Arc<dyn Tree>);
+pub struct Source(pub(crate) Arc<dyn Tree>);
 
-impl Folder {
+impl Source {
     /// The folder at `path`, which can be a link to it.
     ///
     /// # Errors
     ///
     /// It can't be opened, is no folder, or is on a Linux older than 5.6, which can't keep to it.
     #[cfg(target_os = "linux")]
-    pub fn at(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
+    pub fn folder(path: impl AsRef<std::path::Path>) -> std::io::Result<Self> {
         Ok(Self(Arc::new(crate::linux::Root::open(path.as_ref())?)))
+    }
+
+    /// The contents of one file, wherever they come from. The taker gets them at [`Address::offer`](crate::Address::offer). `length` is
+    /// in bytes, and none if it isn't known.
+    ///
+    /// # Panics
+    ///
+    /// The system gives no random bytes.
+    #[must_use]
+    pub fn contents(contents: impl Contents, length: Option<u64>) -> Self {
+        Self(Arc::new(One::new(contents, length)))
     }
 }
 
 /// Something offered, for as long as the taker may use it.
 struct Offered {
-    folder: Folder,
+    source: Source,
     withdrawn: watch::Sender<bool>,
 }
 
@@ -63,7 +75,7 @@ impl Asked {
     ) -> Option<Result<T, contracts_behaviors::Failed>> {
         let offered = self.offered.clone()?;
         let mut withdrawn = offered.withdrawn.subscribe();
-        let tree = offered.folder.0.clone();
+        let tree = offered.source.0.clone();
         let reading = async {
             let turn = self.reads.clone().acquire_owned().await;
             let read = tokio::task::spawn_blocking(move || {
@@ -134,18 +146,18 @@ impl Giver {
         }
     }
 
-    /// Offers `folder` to the other computer, as `name`, until the [`Offer`] is dropped. The other computer knows of it
+    /// Offers `source` to the other computer, as `name`, until the [`Offer`] is dropped. The other computer knows of it
     /// once the application has sent it the [`Offer::description`].
     ///
     /// # Panics
     ///
     /// The system gives no random bytes.
     #[must_use = "it is offered until this is dropped"]
-    pub fn offer(&self, folder: &Folder, name: &str) -> Offer {
+    pub fn offer(&self, source: &Source, name: &str) -> Offer {
         let mut id = Id::default();
         getrandom::fill(&mut id).expect("the system gives random bytes");
         let offered = Offered {
-            folder: folder.clone(),
+            source: source.clone(),
             withdrawn: watch::Sender::new(false),
         };
         locked(&self.offers).insert(id, Arc::new(offered));
