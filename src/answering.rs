@@ -612,7 +612,7 @@ mod tests {
             Ok(state)
         }
 
-        fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
+        fn read_at(&mut self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
             let (data, end) = match &self.1 {
                 File(data, _) | Altering(data) => (data, data.len()),
                 Breaking(data, end) => (data, *end),

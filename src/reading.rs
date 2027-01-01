@@ -156,7 +156,7 @@ impl Reader {
     }
 
     /// The next bytes, as many as can be read at once; none at the end.
-    fn piece(&self) -> Result<Vec<u8>, NotRead> {
+    fn piece(&mut self) -> Result<Vec<u8>, NotRead> {
         match self.read(self.most(PIECE as u64), self.at) {
             Err(NotRead::Here(why)) => {
                 let block = self.most(self.block());
@@ -171,7 +171,7 @@ impl Reader {
     }
 
     /// Up to `most` bytes from the one numbered `at`; none at the end.
-    fn read(&self, most: usize, at: u64) -> Result<Vec<u8>, NotRead> {
+    fn read(&mut self, most: usize, at: u64) -> Result<Vec<u8>, NotRead> {
         let mut data = vec![0; most];
         let read = self.file.read_at(&mut data, at)?;
         data.truncate(read);
@@ -193,7 +193,7 @@ impl Reader {
 
     /// How much can't be read from here on, of what one piece could have had. The first block is known not to be. A disk can
     /// take long over each, so each is tried once.
-    fn gap(&self) -> u64 {
+    fn gap(&mut self) -> u64 {
         let end = self.at.saturating_add(self.most(PIECE as u64) as u64);
         let second = self.at.saturating_add(self.block());
         let good = (second..end)

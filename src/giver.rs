@@ -38,6 +38,11 @@ impl Source {
     /// [`Address::offer`](crate::Address::offer), once. `length` is in bytes, and none if it isn't known. A stream that has another length,
     /// or fails, ends the get.
     ///
+    /// - **Without a length, a stream that stops early and doesn't fail is taken for whole.** So `length` is given wherever it is known, or
+    ///   `from` fails if what it reads from ended badly.
+    /// - With a length, `from` is read once more after that, to hear of more or of a failure. So it has to end there, as
+    ///   `connection.take(length)` does of a connection that stays open.
+    ///
     /// A read of `from` can block, and one that has begun is waited for though the offer is dropped, also by the Tokio runtime as it
     /// ends. So what gives the bytes has to end when they are no longer wanted.
     ///

@@ -48,7 +48,7 @@ flowchart TB
 | State | On this computer's disk | `want` asks for | `part` | `saved` |
 | --- | --- | --- | --- | --- |
 | **Nothing** | nothing | the whole file | none | none |
-| **Coming** | the `.part` file, as far as was counted | the rest, by the etag | where it is | none |
+| **Coming** | the `.part` file, as far as was counted | the rest, by the etag | where it is | none, or the file once it can have its name, if all of it has come |
 | **Saved** | the file, by its name | the rest, which is empty | none | the file, once |
 
 - **Bytes are counted once they are written.** A write that failed, or that no one waited for, is got again. Written twice, it
@@ -57,8 +57,8 @@ flowchart TB
   `.part` file there and then: to ask again would seem to go well. It is the same if someone else deleted the `.part` file by
   the time it is to have its name.
 - **"Not yet"** is when the file can't have its name for any other reason, such as a folder that the application may
-  no longer write to. All of the file is in the `.part`
-  file, and the next `save` asks for the empty rest, and tries again.
+  no longer write to. All of the file is in the `.part` file. The next `saved` or `save` tries again, and asks the giver for
+  nothing.
 - **A gap** that the giver couldn't read is counted as it comes, with no step.
 - **To start over,** `save` is given the whole file though some has come. It discards what there is, and goes on from Nothing.
 - **Any other `Getting`,** of another file or from another place in this one, is refused as `NotTheRest`, and changes nothing.

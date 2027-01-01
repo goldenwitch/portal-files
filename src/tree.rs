@@ -23,7 +23,7 @@ pub(crate) trait OpenFile: Send {
     fn state(&self) -> Result<File, String>;
 
     /// Reads into `into` from the byte numbered `at`, and gives how many were read: none at the end.
-    fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, NotRead>;
+    fn read_at(&mut self, into: &mut [u8], at: u64) -> Result<usize, NotRead>;
 
     /// Whether the file is still in the offer: at the address that it was opened by, or deleted. Or why that can't be told.
     fn still_there(&self) -> Result<bool, String>;

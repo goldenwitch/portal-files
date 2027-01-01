@@ -53,6 +53,8 @@ struct Part {
     etag: Etag,
     at: u64,
     gaps: Vec<Gap>,
+    /// Once all of it has come: when the giver says that it was last changed, and whether it was changed meanwhile.
+    whole: Option<(Option<SystemTime>, bool)>,
     is: Is,
 }
 
@@ -174,25 +176,35 @@ impl Saving {
             }
             far(getting.at());
         }
-        self.name_it(getting.changed(), getting.was_changed())?;
+        if let Some(part) = &mut self.part {
+            part.whole = Some((getting.changed(), getting.was_changed()));
+        }
         self.saved().await?.ok_or(NotSaved::NotTheRest)
     }
 
-    /// Begins to give the file its name, once all of it has come.
-    fn name_it(&mut self, time: Option<SystemTime>, changed: bool) -> Result<(), NotSaved> {
-        let (path, file) = self.coming()?;
+    /// Begins to give the file its name, if all of it has come and it is yet to have that.
+    fn name_it(&mut self) {
+        let Some(Part {
+            at,
+            gaps,
+            whole: Some((time, changed)),
+            is: Is::Coming { path, file },
+            ..
+        }) = &self.part
+        else {
+            return;
+        };
         let last = Last {
-            file,
-            path,
-            length: self.at(),
-            gaps: self.gaps().to_vec(),
+            file: file.clone(),
+            path: path.clone(),
+            length: *at,
+            gaps: gaps.clone(),
             folder: self.folder.clone(),
             name: self.name.clone(),
-            time,
-            changed,
+            time: *time,
+            changed: *changed,
         };
         self.step = Some(Step::Naming(spawn_blocking(move || last.end())));
-        Ok(())
     }
 
     /// How many bytes there are of it.
@@ -235,6 +247,7 @@ impl Saving {
                     etag: etag.clone(),
                     at: 0,
                     gaps: Vec::new(),
+                    whole: None,
                     is: Is::Coming {
                         path,
                         file: Arc::new(file),
@@ -270,14 +283,15 @@ impl Saving {
     }
 
     /// The file, if all of it had come as [`Saving::save`] was stopped, or as this was kept, so that no one has heard. It is told
-    /// once, here or by `save`.
+    /// once, here or by `save`. If it couldn't be given its name then, this tries again.
     ///
     /// # Errors
     ///
-    /// This computer's disk didn't keep it, and this starts over; or it can't be given its name, and [`Saving::save`] tries that
-    /// again.
+    /// This computer's disk didn't keep it, and this starts over; or it can't be given its name.
     pub async fn saved(&mut self) -> io::Result<Option<Saved>> {
         self.take_up().await?;
+        self.name_it();
+        self.settle().await?;
         let saved = self
             .part
             .take_if(|part| matches!(part.is, Is::Saved(_)))
@@ -471,6 +485,7 @@ fn open_again(kept: KeptPart) -> io::Result<Option<Part>> {
         }
     };
     Ok(Some(Part {
+        whole: None,
         etag: Etag(kept.etag),
         at: kept.at,
         gaps: kept.gaps,
@@ -641,6 +656,7 @@ mod tests {
     fn coming(folder: &Path, file: File) -> Saving {
         let mut saving = Saving::new(folder, Name::new("a").expect("a name"));
         saving.part = Some(Part {
+            whole: None,
             etag: Etag(vec![1]),
             at: 1,
             gaps: Vec::new(),
@@ -680,12 +696,14 @@ mod tests {
         let mut saving = coming(folder.path(), file);
         // The folder that it is to be in is gone, and is there again later.
         saving.folder = folder.path().join("b");
-        saving.name_it(None, false).expect("a part");
+        saving.part.as_mut().expect("a part").whole = Some((None, false));
+        saving.name_it();
         saving.saved().await.expect_err("it has no name");
         assert_eq!(saving.part(), Some(&*path));
         assert!(matches!(saving.want(), Want::Rest { from: 1, .. }));
         std::fs::create_dir(&saving.folder).expect("made");
-        saving.name_it(None, false).expect("a part");
+        saving.part.as_mut().expect("a part").whole = Some((None, false));
+        saving.name_it();
         let saved = saving.saved().await.expect("saved").expect("told");
         assert_eq!(std::fs::read(saved.path).expect("read"), b"1");
         assert!(!path.exists());

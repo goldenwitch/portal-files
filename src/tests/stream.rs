@@ -65,6 +65,9 @@ async fn got(
     Ok((length, came, ended))
 }
 
+/// Long enough to save what these tests do, and short enough to find one that never ends.
+const SOON: Duration = Duration::from_secs(20);
+
 /// Around what is read before the first answer, and around what one message takes.
 const LENGTHS: [usize; 9] = [0, 1, 5000, 8192, 50_000, 65_535, 65_536, 65_537, 300_000];
 
@@ -140,17 +143,62 @@ async fn a_stream_of_another_length_than_was_said_is_never_whole() {
     }
 }
 
-/// It is broken off once all of it has come, as some servers do, and it is whole.
+/// What checks its bytes, as what unpacks an archive does, says that they were bad only once all of them have come.
 #[tokio::test]
-async fn what_happens_after_the_length_that_was_said_is_no_matter() {
+async fn a_stream_that_fails_after_its_last_byte_is_never_whole() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    for length in LENGTHS {
+        let source = Source::stream(download(length, Some("bad checksum")), Some(length as u64));
+        let offer = giver.offer(&source, "tool");
+        let (_, came, ended) = got(&taker, &offer).await.expect("begun");
+        assert!(came.len() <= length);
+        let why = "bad checksum".to_owned();
+        assert_eq!(ended, Err(NotGot::Unreadable(why)), "{length}");
+    }
+}
+
+/// An application lets a connection end badly, or stay open, after the length that it knows.
+#[tokio::test]
+async fn a_stream_that_is_taken_to_its_length_is_whole() {
     let giver = Giver::new();
     let (taker, _running, _session) = joined(giver.bindings()).await;
     for length in [5000, 65_536, 300_000] {
-        let source = Source::stream(download(length, Some("reset")), Some(length as u64));
-        let offer = giver.offer(&source, "tool");
+        let from = download(length, Some("reset")).take(length as u64);
+        let offer = giver.offer(&Source::stream(from, Some(length as u64)), "tool");
         let (_, came, ended) = got(&taker, &offer).await.expect("got");
-        assert_eq!((came.len(), ended), (length, Ok(false)));
+        assert!(came == bytes(length) && ended == Ok(false));
     }
+}
+
+/// Gives what each call says: how many bytes it says that it gave, or a panic.
+struct Faulty(Vec<Option<usize>>);
+
+impl Read for Faulty {
+    fn read(&mut self, into: &mut [u8]) -> Io<usize> {
+        let more = self.0.pop().expect("it isn't read again").expect("a fault");
+        Ok(into.len() + more)
+    }
+}
+
+#[tokio::test]
+async fn a_faulty_stream_is_never_whole_and_the_next_is_got_all_the_same() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    let more = || NotGot::Unreadable("it gave more than there was room for".to_owned());
+    for (faults, length, why) in [
+        (vec![Some(1000)], None, more()),
+        (vec![Some(1000)], Some(66_536), more()),
+        // The application's own code failed.
+        (vec![None], None, NotGot::Fault),
+        (vec![None, Some(0)], None, NotGot::Fault),
+    ] {
+        let offer = giver.offer(&Source::stream(Faulty(faults), length), "faulty");
+        let ended = got(&taker, &offer).await.and_then(|(.., ended)| ended);
+        assert_eq!(ended, Err(why));
+    }
+    let offer = giver.offer(&Source::stream(download(9, None), None), "tool");
+    assert_eq!(got(&taker, &offer).await.expect("got").1, bytes(9));
 }
 
 #[test]
@@ -159,8 +207,70 @@ fn a_read_that_the_system_interrupts_is_made_again() {
     from.then = Some(ErrorKind::Interrupted.into());
     let source = crate::stream::Stream::new(from, None);
     let opened = crate::tree::Tree::read(&source, &Address::offer());
-    let opened = opened.unwrap_or_else(|_| panic!("it isn't there"));
+    let mut opened = opened.unwrap_or_else(|_| panic!("it isn't there"));
     assert_eq!(opened.read_at(&mut [0; 9], 0), Ok(0));
+}
+
+/// A taker that knew the etag before it asked could ask for the rest of it.
+#[test]
+fn a_stream_is_read_from_its_start_alone() {
+    let source = crate::stream::Stream::new(download(20, None), None);
+    let opened = crate::tree::Tree::read(&source, &Address::offer());
+    let mut opened = opened.unwrap_or_else(|_| panic!("it isn't there"));
+    assert!(opened.read_at(&mut [0; 9], 10).is_err());
+    assert!(opened.read_at(&mut [0; 9], 0).is_err());
+}
+
+/// All of it has come and can't come again, so it isn't asked for again when it can have its name.
+#[tokio::test]
+async fn a_stream_that_could_not_be_given_its_name_is_given_it_later() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    let here = tempfile::tempdir().expect("a folder");
+    // Everything that it could be called is something else.
+    let other = |n: usize| match n {
+        1 => here.path().join("tool"),
+        n => here.path().join(format!("tool ({n})")),
+    };
+    for n in 1..=10_001 {
+        std::fs::write(other(n), "").expect("written");
+    }
+    let offer = giver.offer(&Source::stream(download(100_000, None), None), "tool");
+    let mut saving = Saving::new(here.path(), Name::new("tool").expect("a name"));
+    let address = Address::offer();
+    let getting = within(taker.get(offer.description(), &address, saving.want(), 1 << 30)).await;
+    let saved = tokio::time::timeout(SOON, saving.save(getting.expect("got"), |_| {})).await;
+    let saved = saved.expect("it ends");
+    assert!(matches!(saved, Err(NotSaved::Here(_))), "{saved:?}");
+    saving.saved().await.expect_err("no name yet");
+    std::fs::remove_file(other(2)).expect("deleted");
+    let saved = saving.saved().await.expect("no error").expect("saved");
+    assert_eq!(saved.path, other(2));
+    assert!(std::fs::read(&saved.path).expect("there") == bytes(100_000));
+}
+
+/// It is let go of as the get is, though it isn't at its end.
+#[tokio::test]
+async fn a_get_that_is_cancelled_lets_go_of_the_stream() {
+    let giver = Giver::new();
+    let (taker, _running, _session) = joined(giver.bindings()).await;
+    let held = Arc::new(());
+    let mut from = download(40 << 20, None);
+    from._held = Some(held.clone());
+    let offer = giver.offer(&Source::stream(from, None), "tool");
+    let address = Address::offer();
+    let getting = within(taker.get(offer.description(), &address, Want::Whole, 1 << 30)).await;
+    within(getting.expect("got").next())
+        .await
+        .expect("some")
+        .expect("more");
+    for _ in 0..1000 {
+        if Arc::strong_count(&held) == 1 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("it is held still");
 }
 
 /// What was saved of one that broke off stays, though it is asked for again.
@@ -174,8 +284,7 @@ async fn a_stream_is_got_once_and_what_was_saved_of_it_stays() {
     let mut saving = Saving::new(here.path(), Name::new("tool").expect("a name"));
     let (description, address) = (offer.description(), Address::offer());
     let getting = within(taker.get(description, &address, saving.want(), 1 << 30)).await;
-    let soon = Duration::from_secs(20);
-    let saved = tokio::time::timeout(soon, saving.save(getting.expect("got"), |_| {})).await;
+    let saved = tokio::time::timeout(SOON, saving.save(getting.expect("got"), |_| {})).await;
     let saved = saved.expect("it ends");
     assert!(matches!(
         saved,

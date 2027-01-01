@@ -123,7 +123,7 @@ impl OpenFile for Made {
         })
     }
 
-    fn read_at(&self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
+    fn read_at(&mut self, into: &mut [u8], at: u64) -> Result<usize, NotRead> {
         self.use_it();
         let mut disk = self.disk.lock().unwrap();
         let end = (disk.data.len() as u64).min(at.saturating_add(into.len() as u64));
