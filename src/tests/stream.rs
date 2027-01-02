@@ -352,5 +352,12 @@ async fn nothing_is_in_a_stream_and_it_is_let_go_of_with_its_offer() {
         .get(&description, &Address::offer(), Want::Whole, 100)
         .await;
     assert_eq!(got.err(), Some(NotGot::Unoffered));
-    assert_eq!(Arc::strong_count(&held), 1, "it is held still");
+    // What ran for it can end a moment after the taker was answered.
+    let let_go = async {
+        while Arc::strong_count(&held) > 1 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let let_go = tokio::time::timeout(Duration::from_secs(10), let_go).await;
+    assert!(let_go.is_ok(), "it is held still");
 }
